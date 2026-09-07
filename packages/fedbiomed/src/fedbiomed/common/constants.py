@@ -445,6 +445,7 @@ class ErrorNumbers(_BaseEnum):
     FB632 = "FB632: Data handling error"
     FB633 = "FB633: Federated Analytics error"
     FB634 = "FB634: Database error"
+    FB635 = "FB635: Researcher server error"
     # oops
     FB999 = "FB999: unknown error code sent by the node"
 
