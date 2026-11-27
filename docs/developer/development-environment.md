@@ -115,7 +115,7 @@ The other pdm groups and what they install can be seen below:
 | `gui` | Published extra | Matching GUI distribution, which depends on the API. |
 | `local` | Development group | Both API and GUI packages installed editable from this checkout. |
 | `test` | Development group | pytest, tox, coverage, and packaging test tools. |
-| `dev` | Development group | Ruff and pre-commit. |
+| `dev` | Development group | pre-commit, which installs and runs Ruff and codespell. |
 | `docs` | Development group | MkDocs and documentation plugins. |
 
 Published extras are defined in `[project.optional-dependencies]`; development

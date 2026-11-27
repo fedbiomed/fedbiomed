@@ -10,8 +10,8 @@ This document contains project specific coding rules and guidelines for managing
 Fed-BioMed uses `ruff` to check and format Python files. Rules are defined in the root `pyproject.toml` and apply to the whole repository. Configure your IDE to use these settings. To check the whole repository:
 
 ```sh
-python -m ruff check .
-python -m ruff format .
+pre-commit run ruff-check --all-files
+pre-commit run ruff-format --all-files
 ```
 
 See the Ruff [documentation](https://docs.astral.sh/ruff/) for additional options.
@@ -33,7 +33,7 @@ You can also use just `# noqa` without specifying a rule code to ignore all warn
 
 Use `# noqa` only if there's a valid reason to ignore the linting rule. Overusage of `# noqa` may lead to inconsistent or lower-quality code.
 
-To find the specific rule code reported by `ruff`, you can run `ruff check` locally or examine the pre-commit output, which will indicate the exact rule (e.g., `F401`, `E501`, etc.)
+To find the specific rule code reported by `ruff`, you can run `pre-commit run ruff-check` locally or examine the pre-commit output, which will indicate the exact rule (e.g., `F401`, `E501`, etc.)
 
 
 
