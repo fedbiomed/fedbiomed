@@ -326,7 +326,7 @@ One must be aware that it is also checking the code for what it considers misspe
 
 The recommended practice is to fix the issues found by `codespell`, either by fixing manually or by running `pre-commit run codespell --hook-stage manual`, stage again the modified files, and then redo the commit.
 
-If some modification proposed by `codespell` is not relevant, one can inhibit it permanently by change the `[tool.codespell]` section in `pyproject.toml`.
+If some modification proposed by `codespell` is not relevant, one can inhibit it permanently by changing the `[tool.codespell]` section in the root `pyproject.toml`.
 
 To bypass the pre-commit hooks for *one* commit use `git commit --no-verify`.
 
