@@ -13,7 +13,7 @@ repos:
         args: [--config, packages/fedbiomed/pyproject.toml]
 
   - repo: https://github.com/codespell-project/codespell
-    # Configuration for codespell is in .pre-commit-config.yaml
+    # Configuration for codespell is in the root pyproject.toml
     rev: v2.4.1
     hooks:
       - id: codespell

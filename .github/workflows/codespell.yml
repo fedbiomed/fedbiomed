@@ -2,7 +2,7 @@
 name: Codespell
 description: |
   Checks repository spelling on every pull request and annotates the offending
-  lines. Its word list and skip rules live in pyproject.toml.
+  lines. Its word list and skip rules live in the root pyproject.toml.
 
 on:
   pull_request:
