@@ -6,11 +6,10 @@ repos:
       # Run the linter.
       - id: ruff-check
         types_or: [python, pyi]
-        args: [--fix, --config, packages/fedbiomed/pyproject.toml]
+        args: [--fix]
       # Run the formatter.
       - id: ruff-format
         types_or: [python, pyi]
-        args: [--config, packages/fedbiomed/pyproject.toml]
 
   - repo: https://github.com/codespell-project/codespell
     # Configuration for codespell is in the root pyproject.toml

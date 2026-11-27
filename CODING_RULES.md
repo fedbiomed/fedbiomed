@@ -7,11 +7,11 @@ This document contains project specific coding rules and guidelines for managing
 
 ## Auto formatter
 
-Fed-BioMed uses `ruff` to check and format Python files. Shared rules are defined in `packages/fedbiomed/pyproject.toml`; the API and GUI package configurations inherit them. Configure your IDE to use these settings. When checking the whole repository, including tests outside the package directories, select the shared configuration explicitly:
+Fed-BioMed uses `ruff` to check and format Python files. Rules are defined in the root `pyproject.toml` and apply to the whole repository. Configure your IDE to use these settings. To check the whole repository:
 
 ```sh
-python -m ruff check --config packages/fedbiomed/pyproject.toml .
-python -m ruff format --config packages/fedbiomed/pyproject.toml .
+python -m ruff check .
+python -m ruff format .
 ```
 
 See the Ruff [documentation](https://docs.astral.sh/ruff/) for additional options.
@@ -314,7 +314,7 @@ These guidelines mostly apply when working in a feature branch.
 
 #### Pre-commit hook Flake8
 
-Once changes are committed, `ruff` will run checks to ensure that the modified files comply with the Flake8-style rules defined in `pyproject.toml`. If any lines of code violate these rules, the commit will be blocked, and an error will be displayed.
+Once changes are committed, `ruff` will run checks to ensure that the modified files comply with the Flake8-style rules defined in the root `pyproject.toml`. If any lines of code violate these rules, the commit will be blocked, and an error will be displayed.
 
 The recommended practice is to address the issues flagged by `ruff` and then recommit the changes. However, in some cases, the tool may report issues in parts of the code that were not modified in the current commit, or the change requested by the linting tool is not applicable. In such cases, you can bypass the pre-commit hooks by using the `git commit --no-verify` command to skip the linter checks.
 

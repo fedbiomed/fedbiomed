@@ -43,9 +43,6 @@ include = [
     "/LICENSE.md",
 ]
 
-[tool.ruff]
-extend = "../fedbiomed/pyproject.toml"
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--import-mode=importlib"]
