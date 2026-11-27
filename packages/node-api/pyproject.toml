@@ -39,9 +39,6 @@ include = [
 [tool.hatch.build.targets.wheel]
 packages = ["src/fedbiomed_node_api"]
 
-[tool.ruff]
-extend = "../fedbiomed/pyproject.toml"
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--import-mode=importlib"]
