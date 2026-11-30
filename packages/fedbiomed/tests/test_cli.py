@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, call
 import fedbiomed
 import pytest
 from fedbiomed.common.cli import CommonCLI
-from fedbiomed.common.constants import NODE_DATA_FOLDER, TrainingPlanStatus
+from fedbiomed.common.constants import NODE_DATA_FOLDER
 from fedbiomed.common.dataloadingplan import DataLoadingPlan
 from fedbiomed.common.exceptions import (
     FedbiomedDatasetError,
@@ -603,12 +603,10 @@ def test_get_map_modalities2folders_from_cli_maps_each_folder(
     ids=["update", "delete"],
 )
 def test_training_plan_action_warns_when_no_plan_applies(mocker, action, warning):
-    """Default training plans are files: they can be neither updated nor deleted."""
+    """An empty list leaves no training plan to update or delete."""
     logger = mocker.patch("fedbiomed.node.cli_utils._training_plan_management.logger")
     manager = MagicMock()
-    manager.list_training_plans.return_value = [
-        {"training_plan_type": TrainingPlanStatus.DEFAULT.value}
-    ]
+    manager.list_training_plans.return_value = []
 
     action(manager)
 

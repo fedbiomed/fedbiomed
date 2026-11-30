@@ -784,30 +784,16 @@ def test_start_node_process_logs_at_the_node_debug_level(node_process, debug, le
     node_process.logger.setLevel.assert_called_once_with(level)
 
 
-@pytest.mark.parametrize(
-    "approval, default_plans, checks, registers_defaults",
-    [
-        (True, True, True, True),
-        (True, False, True, False),
-        (False, True, False, False),
-    ],
-    ids=["approval_with_default_plans", "approval_only", "no_approval"],
-)
-def test_start_node_process_checks_training_plans_only_under_approval(
-    node_process, approval, default_plans, checks, registers_defaults
-):
-    settings = {
-        "training_plan_approval": approval,
-        "allow_default_training_plans": default_plans,
-    }
-    node_process.node.config.getbool.side_effect = lambda _section, key: settings[key]
+@pytest.mark.parametrize("approval", [True, False], ids=["approval", "no_approval"])
+def test_start_node_process_preserves_training_plan_approval(node_process, approval):
+    node_process.node.config.getbool.return_value = approval
 
     _start_node_process("config.ini", {"gpu": False})
 
-    plans = node_process.node.tp_security_manager
-    assert plans.check_hashes_for_registered_training_plans.called is checks
-    assert plans.register_update_default_training_plans.called is registers_defaults
-    # Running without approval is a security risk the operator is warned about
+    node_process.node.config.getbool.assert_called_once_with(
+        "security", "training_plan_approval"
+    )
+    assert not node_process.node.tp_security_manager.mock_calls
     assert node_process.logger.warning.called is not approval
 
 

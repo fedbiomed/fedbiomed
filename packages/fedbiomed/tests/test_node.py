@@ -174,7 +174,6 @@ def node_env(mocker, tmp_path):
     }
     cfg["researcher"] = {"ip": "test", "port": "5151"}
     cfg["security"] = {
-        "hashing_algorithm": "SHA256",
         "training_plan_approval": "True",
         "allow_preproc": "True",
         "allow_federated_analytics": "True",
