@@ -4,7 +4,9 @@ name: Deploy Fed-BioMed Package
 on:
   push:
     tags:
-      - "v*"
+      - 'v*.*.*'  # Triggers on tags like v1.2.3
+    branches:
+      - "feature/update-ci-tests-and-pypi-deployment"
 
 permissions:
   contents: read
@@ -24,7 +26,8 @@ jobs:
         id: parse
         shell: bash
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: v6.5.1
+          # TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
 
@@ -220,7 +223,7 @@ jobs:
   documentation:
     name: Deploy release documentation
     needs: [release-info, release]
-    if: needs.release.result == 'success'
+    if: ${{ false && needs.release.result == 'success' }}
     permissions:
       contents: read
     uses: ./.github/workflows/build-and-deploy-documentation.yml
