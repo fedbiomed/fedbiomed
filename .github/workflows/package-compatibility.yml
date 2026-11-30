@@ -135,7 +135,47 @@ jobs:
           EXPECTED_PYTHON: ${{ matrix.python-version }}
         run: |
           set -euo pipefail
-          "$VENV_PYTHON" -m pip check
+
+          # Temporarily correct malformed ITK wheel tags, which break pip check.
+          # "$VENV_PYTHON" -m pip check
+          # Uncomment the above line when ITK fixes their wheel tags, and remove the below code.
+          # Also uncomment the imports in the inner Python script after the temporary itk workaround.
+          "$VENV_PYTHON" - <<'PY'
+          import re
+          import subprocess
+          import sys
+          from importlib.metadata import distribution
+
+          # Temporary workaround for malformed ITK wheel tags.
+          dist = distribution("itk")
+          wheel = next(
+              dist.locate_file(f)
+              for f in dist.files
+              if str(f).endswith(".dist-info/WHEEL")
+          )
+          
+          original = wheel.read_bytes()
+          prefix = f"Tag: itk-{dist.version}-".encode()
+
+          corrected = re.sub(
+              rb"^" + re.escape(prefix),
+              b"Tag: ",
+              original,
+              flags=re.MULTILINE,
+          )
+
+          try:
+              if corrected != original:
+                  print("WARNING: Temporarily correcting malformed ITK wheel tags.")
+                  wheel.write_bytes(corrected)
+
+              subprocess.run([sys.executable, "-m", "pip", "check"], check=True)
+          finally:
+              if corrected != original:
+                  wheel.write_bytes(original)
+          PY
+          # End of temporary ITK wheel tag correction.
+
           "$(dirname "$VENV_PYTHON")/fedbiomed" --help
           "$(dirname "$VENV_PYTHON")/fedbiomed-node-api" --help
           "$(dirname "$VENV_PYTHON")/fedbiomed-ui" --help
