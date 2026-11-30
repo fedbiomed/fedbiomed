@@ -32,6 +32,7 @@ on:
 
 jobs:
   build-and-push:
+    if: ${{ false }}
     name: Build docker images and push to docker-hub
     runs-on: ubuntu-latest
     environment: production
