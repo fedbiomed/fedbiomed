@@ -139,7 +139,6 @@ jobs:
           # Temporarily correct malformed ITK wheel tags, which break pip check.
           # "$VENV_PYTHON" -m pip check
           # Uncomment the above line when ITK fixes their wheel tags, and remove the below code.
-          # Also uncomment the imports in the inner Python script after the temporary itk workaround.
           "$VENV_PYTHON" - <<'PY'
           import re
           import subprocess

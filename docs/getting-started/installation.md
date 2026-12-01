@@ -52,11 +52,41 @@ Depending on your needs, you may not need to install all Fedbiomed components(pa
 | Node API | `python -m pip install "fedbiomed[node-api]"` | Core and the separate API package. |
 | Node GUI | `python -m pip install "fedbiomed[gui]"` | Core, API, and GUI packages. |
 
-API and GUI versions are pinned to the matching core version. These commands
-require the corresponding distributions to be published. Released GUI wheels
-include compiled assets; installing a wheel does not require Node.js/Yarn (unless the user wishes to rebuild the GUI).
-For a source checkout and unpublished packages, follow the
-[development environment guide](../developer/development-environment.md#using-pdm).
+### Package versions and compatibility
+
+Fed-BioMed is distributed as three Python packages:
+
+| Package | Description |
+| --- | --- |
+| `fedbiomed` | Core framework, node and researcher functionality. |
+| `fedbiomed-node-api` | Node API. |
+| `fedbiomed-gui` | Graphical user interface for node management. |
+
+All three packages follow a unified versioning strategy. They are released together with the same version number, and internal dependencies are pinned to that exact version.
+
+Installing Fed-BioMed using its optional extras automatically installs the corresponding compatible packages.
+
+For example, to install a specific release with the GUI:
+
+```shell
+pip install "fedbiomed[gui]==6.5.1"
+```
+**OR**
+```shell
+pip install "fedbiomed-gui"
+```
+
+To upgrade an installation with all components:
+
+```shell
+pip install --upgrade "fedbiomed[node,researcher,node-api,gui]"
+```
+
+Use matching versions of all installed Fed-BioMed packages. Mixing different package versions is not supported.
+
+Released GUI wheels include compiled frontend assets. Installing these wheels does not require Node.js or Yarn.
+
+For installation from source or development versions, refer to the [development environment guide](../developer/development-environment.md#using-pdm).
 
 For installing optional dependency to FLamby:
 ```

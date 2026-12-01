@@ -1,9 +1,8 @@
 ## Resuming a partial PyPI release
 
 If a publish job fails, use **Re-run failed jobs** on the original release run.
-This reuses the successful compatibility job's artifact ID. PyPI skips
-distribution files that already exist and uploads the remaining files. Resume
-while the original artifact is still available, since re-running all jobs
+This reuses the successful compatibility job's artifact ID. The publishing action skips distribution files that already exist on PyPI. 
+Resume while the original artifact is still available, since re-running all jobs
 builds a new artifact.
 
 ## Self-Hosted Runner conf

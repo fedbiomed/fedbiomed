@@ -9,9 +9,7 @@ description: |
   builds them as a test and publishes nothing.
 
 on:
-  push:
-    tags:
-      - 'v*.*.*'  # Triggers on tags like v1.2.3
+  workflow_call:
   pull_request:
     branches:
       - master
@@ -31,11 +29,23 @@ on:
         type: string
 
 jobs:
+  check-compatibility-on-manual-run:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.push }}
+    uses: ./.github/workflows/package-compatibility.yml
+
   build-and-push:
-    if: ${{ false }}
     name: Build docker images and push to docker-hub
     runs-on: ubuntu-latest
     environment: production
+    needs: check-compatibility-on-manual-run
+    if: >-
+      ${{
+        !cancelled() &&
+        (
+          needs.check-compatibility-on-manual-run.result == 'success' ||
+          needs.check-compatibility-on-manual-run.result == 'skipped'
+        )
+      }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -85,7 +95,7 @@ jobs:
           # requires a "tag" too. Every other trigger builds without
           # pushing, so a trigger added later cannot reach Docker Hub by
           # omission.
-          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF_TYPE" == "tag" ]]; then
             echo "TEST_BUILD=false" >> $GITHUB_OUTPUT
           elif [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "${{ inputs.push }}" == "true" ]]; then
             if [[ -z "${{ inputs.tag }}" ]]; then
