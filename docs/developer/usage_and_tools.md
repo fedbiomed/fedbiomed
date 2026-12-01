@@ -59,46 +59,51 @@ The framework is contained in [one git repository](https://github.com/fedbiomed/
 
 ### Documentation
 
-The documentation is contained in the repository under `docs` directory that is used for building [the web site](https://fedbiomed.org). The static files that are obtained after building documentation are kept in the repository `fedbiomed/fedbiomed.github.io` to serve for web.
+The documentation source files are located under the `docs` directory in the Fed-BioMed repository.
 
-Fed-BioMed documentation page is configured to be built and published once there is new version tag released.  Publish process is launched as GitHub workflow job where the documentation is built and pushed to public repository `fedbiomed/fedbiomed.github.io`.
+The documentation is built using MkDocs, with Mike managing documentation versions and aliases. The generated static files are published to the `fedbiomed/fedbiomed-docs-public` repository and served at [docs.fedbiomed.org](https://docs.fedbiomed.org/).
 
 #### Events for documentation build
 
-There are two events that trigger documentation publishing:
+Documentation deployment is triggered in two ways:
 
-- `Publish MASTER fedbiomed/fedbiomed.github.io` when pushing a new commit to master
+- **Automatic release deployment:** The `deploy.yml` workflow calls `build-and-deploy-documentation.yml` after all three Python packages have been successfully published to PyPI and the GitHub release has been created.
+- **Manual deployment:** The `build-and-deploy-documentation.yml` workflow can be started manually by specifying an existing release version and, optionally, a documentation alias.
 
-    The documentation website contains static pages such as the home page, about us, and support (main pages). These pages are separate from the documentation versioning process since they can be updated without requiring a new version to be published. As a result, whenever a new commit is pushed to the master branch, the GitHub workflow named `Publish MASTER fedbiomed/fedbiomed.github.io` is triggered. This workflow, located at `.github/workflows/doc-github-io-main-build.yml`, is responsible for publishing the changes made to the main pages.
-
-- `Publish NEW TAG in fedbiomed/fedbiomed.github.io` when pushing a new version tag
-
-    The documentation-related pages located in the directories `getting-started`, `developer`, `tutorials`, and `user-guide` are built whenever a new version tag is pushed. The name of the workflow is `Publish NEW TAG in fedbiomed/fedbiomed.github.io` and the workflow file is located at `.github/workflows/doc-github-io-version-build.yml`.
+Automatic release deployments update the `latest` documentation alias.
 
 #### Process flow for documentation deployment
 
-- The workflow file checks out the pushed commit or tag.
-- It clones the `fedbiomed/fedbiomed.github.io` repository, which stores all the web static files.
-- The documentation is built, and the artifacts are copied into the cloned folder of `fedbiomed/fedbiomed.github.io`.
-- Changes are committed and pushed to `fedbiomed/fedbiomed.github.io`.
-- The push event triggers the deployment job in the `fedbiomed/fedbiomed.github.io` repository.
+1. Check out the Fed-BioMed repository at the release commit.
+2. Check out the `fedbiomed/fedbiomed-docs-public` repository.
+3. Restore the previously deployed documentation versions.
+4. Install the documentation dependencies using PDM.
+5. Build the documentation and update the version and alias using Mike.
+6. Export the generated static files to the public documentation repository.
+7. Commit and push the changes.
+
+For manual deployments, the workflow checks out the Git tag corresponding to the requested version.
 
 #### Manual build for testing
 
-Use the following command to build and serve documentation page on `http::/localhost:8000`. This allows you to test/verify changes in `docs` and also in doc-strings.
+Using the [development environment](./development-environment.md), run the following commands from the repository root:
 
 ```shell
-# use the [development environment](./development-environment.md)
-cd ${FEDBIOMED_DIR}
-./scripts/docs/fedbiomed_doc.sh serve
+pdm sync -G docs
+pdm run mkdocs serve
 ```
 
-Please see usage for additional options.
+The documentation is available locally at `http://localhost:8000`.
 
+To build the documentation without starting the development server:
+
+```shell
+pdm run mkdocs build
 ```
-cd ${FEDBIOMED_DIR}
-./scripts/docs/fedbiomed_doc.sh --help
-```
+
+These commands allow developers to verify changes to documentation files and Python docstrings before submitting a pull request.
+
+For more information about the release workflow, see [Continuous Integration](./ci.md#package-compatibility-and-releases).
 
 ## Roles and accesses
 
@@ -156,6 +161,38 @@ As we use the **gitflow** paradigm, the `master` branch of each repository conta
 Next release is integrated under `develop`.
 
 In other words, the `master` and `develop` branches are protected and only writable by Core Developers.
+
+#### Preparing a unified release
+
+Fed-BioMed uses a unified versioning strategy for the core, Node API and GUI packages.
+
+Before creating a release, update the package versions and internal dependency pins in the following files:
+
+| File | Values to update |
+| --- | --- |
+| `packages/fedbiomed/src/fedbiomed/__init__.py` | Core `__version__` |
+| `packages/fedbiomed/pyproject.toml` | Node API and GUI optional dependency pins |
+| `packages/node-api/pyproject.toml` | API version and core dependency pin |
+| `packages/node-ui/pyproject.toml` | GUI version and API dependency pin |
+
+All package versions and internal dependency pins must match the intended release version.
+
+Update dependency lock files where applicable and verify that the release candidate passes the required tests.
+
+Once the release commit is available on the release branch according to the Gitflow process, create a single version tag:
+
+```shell
+git tag vX.Y.Z
+git push origin vX.Y.Z
+```
+
+Replace `X.Y.Z` with the actual release version.
+
+This tag triggers the package release workflow and Docker publication workflow. No separate package-specific tags are required.
+
+The package release workflow validates versions, builds and tests the distributions, publishes the packages to PyPI, creates the GitHub release and deploys the documentation.
+
+See [Continuous Integration](./ci.md#package-compatibility-and-releases) for the release workflow and recovery procedure.
 
 ### Pull request
 

@@ -46,11 +46,11 @@ All workflow definitions are under `.github/workflows`.
 | `fbm-generic-test.yml` | Base implementation, used by the other workflows for documentation, unit, MNIST, and ordinary E2E jobs; also provides the configurable manual test UI | Called by other workflows or started manually |
 | `end-to-end.yml` | Ordinary E2E testing, with optional manually supplied JSON matrices | Monday to Friday at 23:00 UTC, push to `master`, or manual |
 | `endurance-tests.yml` | Long-running endurance tests on the Python endpoints | Saturday at 09:00 UTC or manual |
-| `package-compatibility.yml` | Builds one wheel and source distribution, then installs and checks the exact wheel across the supported matrix | Monday at 03:00 UTC, manual, or called by the release workflow |
+| `package-compatibility.yml` | Builds and tests all three package distributions across the supported matrix | Monday at 03:00 UTC, manual, or called by the release workflow |
 | `test-docker.yml` | Tests if public docker images can be build for all python versions | Monday to Friday at 20:00 UTC or manual |
-| `deploy.yml` | Validates the release package for Python wheel of Fedbiomed, publishes it to PyPI, and creates the GitHub release | Tag push |
+| `deploy.yml` | Validates unified versions, tests release artifacts, publishes packages in dependency order to PyPi, creates the GitHub release, and triggers documentation deployment | Version tag push |
 | `docker-deploy.yml` | Builds public base, node, and researcher docker images, and publishes them to Docker Hub when a version tag triggered the run | Version tag or manual |
-| `build-and-deploy-documentation.yml` | Builds versioned documentation and updates the public documentation repository | Tag push or manual |
+| `build-and-deploy-documentation.yml` | Builds and publishes versioned documentation | Called after a successful GitHub release, or manual |
 | `codespell.yml` | Checks repository spelling and annotates errors | Pull requests targeting `develop` or `master` |
 | `runner-maintenance.yml` | Bounded cleanup of the pip cache, Homebrew downloads, cached interpreters, and end-to-end datasets on the self-hosted runner | Monday at 01:00 UTC or manual |
 
@@ -219,30 +219,83 @@ PyTorch publishes no CUDA build for them.
 
 ## Package compatibility and releases
 
-`package-compatibility.yml` separates building a package from testing its
-installation:
+### Unified package versioning
 
-1. Build one wheel and one source distribution on Python 3.11.
-2. Validate their metadata with Twine.
-3. Upload the build output as the `fedbiomed-package` artifact.
-4. Download the same wheel into each Python and runner job.
-5. Install it in a clean virtual environment.
+Fed-BioMed distributes three Python packages:
 
-The installation matrix covers Python 3.11 through Python 3.14 on all four
-compatibility runners. It verifies:
+- `fedbiomed`
+- `fedbiomed-node-api`
+- `fedbiomed-gui`
 
-- `pip check`
-- `fedbiomed --help`
-- the interpreter actually used by the environment
-- `Requires-Python` and package extras
-- the `fedbiomed` console-script entry point
-- notebooks, tutorials, and common environment files under `SHARE_DIR`
-- compiled React assets
-- that imports come from the installed wheel rather than the checkout
+The packages follow a unified versioning strategy. Every release publishes all three distributions with the same version.
 
-`deploy.yml` calls this workflow for a tag. PyPI publication and GitHub release
-creation depend on the tested package artifact, so the published files are the
-same files that passed compatibility testing.
+A single Git tag, following the `vX.Y.Z` format, identifies the release of the complete package stack.
+
+### Package compatibility testing
+
+`package-compatibility.yml` separates building the packages from testing their installation:
+
+1. Build one source distribution and one wheel for each package using Python 3.11.
+2. Validate the six distributions using Twine.
+3. Upload all distributions as a single GitHub Actions artifact.
+4. Download the same artifact using its artifact ID in every matrix job.
+5. Install the three wheels and their dependencies in a clean virtual environment.
+6. Verify the installed packages.
+
+The installation matrix covers Python 3.11 through Python 3.14 on all four compatibility runners.
+
+The verification includes:
+
+- Dependency consistency using `pip check`.
+- CLI entry points for the core, API and GUI packages.
+- Consistency of the installed package versions.
+- The Python interpreter used by the virtual environment.
+- Package metadata and optional dependencies.
+- Imports from installed distributions rather than the repository checkout.
+- Shared notebooks, tutorials and environment files.
+- Compiled React frontend assets.
+
+A temporary workaround handles malformed ITK wheel compatibility tags during `pip check`. The original ITK metadata is restored immediately afterwards. Other dependency and compatibility errors continue to fail the test.
+
+### Release workflow
+
+A version tag triggers `deploy.yml`, which performs the following steps:
+
+1. Validate the release tag and the versions of all three packages.
+2. Validate exact internal dependency pins.
+3. Build and test the release distributions using `package-compatibility.yml`.
+4. Publish the Python packages and Docker images in parallel:
+    - Publish the core Fedbiomed package, followed by the Node API and Node GUI packages, to PyPI.
+    - Build and publish the base, node and researcher images to Docker Hub.
+5. Create the GitHub release using the latest changes extracted from `CHANGELOG.md`.
+6. Build and deploy the versioned documentation.
+
+All PyPI publishing jobs download their distributions from the original build artifact. Packages are not rebuilt between compatibility testing and PyPI publication.
+
+Both PyPI and Docker publication require successful package compatibility testing.
+
+The GitHub release is created only after all Python packages and Docker images have been successfully published.
+
+### Trusted publishing
+
+PyPI publication uses GitHub Actions OIDC through PyPI Trusted Publishing. No long-lived PyPI API token is required.
+
+All three PyPI projects must configure a trusted publisher for the `fedbiomed/fedbiomed` repository, the `deploy.yml` workflow and the `production` GitHub environment.
+
+### Recovering from a partial release
+
+Publishing multiple packages is not atomic. A release can be partially published if one publishing job fails after an earlier job has succeeded.
+
+To resume a partial release:
+
+1. Identify and resolve the publishing failure.
+2. Open the original GitHub Actions release run.
+3. Select **Re-run failed jobs**.
+4. Verify that all remaining packages have been published successfully.
+
+The publishing jobs reuse the original build artifact and skip distribution files that already exist on PyPI.
+
+Do not rebuild or replace previously published distribution files when resuming the same release. If the original artifact is no longer available, investigate the partial release before attempting a new publication.
 
 ## Docker strategy
 
@@ -262,17 +315,17 @@ These images are test-only and are not pushed.
 
 ### Docker publication
 
-`docker-deploy.yml` owns publication of the public base, node, and researcher
-images. Published images use one Python runtime, currently Python 3.14. It is
-the default `PYTHON_VERSION` in `docker/base/Dockerfile`; `docker-deploy.yml`
-passes no build argument, so editing that default changes what is published.
+`docker-deploy.yml` owns publication of the public base, node and researcher images.
 
-A `v*.*.*` tag publishes the generated tags to Docker Hub; a manual run builds the
-same images and publishes nothing. Build and push are the same job, so a failed
-build publishes nothing. Nothing else triggers this workflow: `test-docker.yml`
-builds the same three Dockerfiles every weekday across every supported interpreter, and
-a release branch differs from `develop` only in files those Dockerfiles ignore,
-so the release tree is already covered before a tag exists.
+Published images use Python 3.14, as defined by the default `PYTHON_VERSION` in `docker/base/Dockerfile`.
+
+For a unified release, `deploy.yml` calls the Docker deployment workflow after successful version validation and package compatibility testing.
+
+Docker images are built and published sequentially, starting with the base image, followed by the node and researcher images.
+
+Docker publication runs in parallel with PyPI publication. Both must succeed before the GitHub release is created.
+
+The Docker workflow can also be started manually to test-build images or publish images under an explicitly specified tag. Manual publication requires successful package compatibility testing.
 
 ## Schedule
 
