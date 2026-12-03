@@ -84,7 +84,7 @@ dependencies = [
 	"packaging   ~=24.1",
 	"cryptography ~=42.0",
 	"joblib  ~=1.2",
-	"itk  !=5.4.4,>=5.3.0",
+	"itk  >=5.3.0",
 	"scipy  >=1.10.0",
 	"scikit-learn  >=1.2.0",
 	"torch  >=1.13.0",

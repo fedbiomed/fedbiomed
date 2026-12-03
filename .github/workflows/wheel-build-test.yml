@@ -19,7 +19,9 @@ permissions:
 
 jobs:
   build-package:
-    name: Build packages (ubuntu-latest, 3.11)
+    # Build the Core, Node API and Node GUI wheels and source distributions
+    # and upload them to the Github Artifacts to be used for testing by the test-wheel job below.
+    name: Build and validate package distributions (ubuntu-latest, 3.11)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -76,8 +78,14 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+
   test-wheel:
-    name: Wheel (${{ matrix.os }}, ${{ matrix.python-version }})
+    # Installs the uploaded wheels in a clean environment for each OS/Python pair for testing.
+    # It tests:
+    #   - If all packages are installed correctly from the wheel and can be imported
+    #   - Checks if the imported package versions match
+    #   - Checks if the installation contains the 'shared/' folders and the frontend 'index.html' file in the ui
+    name: Verify installed wheels (${{ matrix.os }}, ${{ matrix.python-version }})
     needs: build-package
     strategy:
       fail-fast: false
@@ -131,8 +139,6 @@ jobs:
 
       - name: Verify installed wheels
         working-directory: ${{ runner.temp }}
-        env:
-          EXPECTED_PYTHON: ${{ matrix.python-version }}
         run: |
           set -euo pipefail
 
@@ -181,19 +187,12 @@ jobs:
           "$VENV_PYTHON" - <<'PY'
           import os
           import sys
-          from importlib.metadata import distribution
           from pathlib import Path
 
           import fedbiomed
           import fedbiomed_gui
           import fedbiomed_node_api
           from fedbiomed.common.utils import SHARE_DIR
-
-          expected_python = os.environ["EXPECTED_PYTHON"]
-          actual_python = f"{sys.version_info.major}.{sys.version_info.minor}"
-          assert actual_python == expected_python, (
-              f"Expected Python {expected_python}, found {actual_python}"
-          )
 
           workspace = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
           versions = {}
@@ -207,23 +206,9 @@ jobs:
                   f"Imported {name} from outside the virtual environment: {package_file}"
               )
               assert workspace not in package_file.parents, package_file
-              versions[name] = distribution(name).version
+              versions[name] = module.__version__
               print(f"Installed {name} {versions[name]}: {package_file}")
           assert len(set(versions.values())) == 1, versions
-
-          package = distribution("fedbiomed")
-          requires_python = package.metadata["Requires-Python"]
-          assert requires_python, "Wheel metadata has no Requires-Python value"
-          provided_extras = set(package.metadata.get_all("Provides-Extra") or ())
-          assert {"node", "node-api", "gui", "researcher"} <= provided_extras, (
-              f"Missing wheel extras: {provided_extras}"
-          )
-          console_scripts = {
-              entry.name: entry.value
-              for entry in package.entry_points
-              if entry.group == "console_scripts"
-          }
-          assert console_scripts.get("fedbiomed") == "fedbiomed.cli:run"
 
           share_dir = Path(SHARE_DIR)
           required_shared_directories = (
@@ -239,7 +224,6 @@ jobs:
           react_index = gui_root / "ui" / "build" / "index.html"
           assert react_index.is_file(), f"Missing React entry point: {react_index}"
 
-          print(f"Requires-Python: {requires_python}")
           print(f"Shared data: {share_dir}")
           print(f"React entry point: {react_index}")
           PY

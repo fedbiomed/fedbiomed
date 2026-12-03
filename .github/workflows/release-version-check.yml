@@ -1,0 +1,123 @@
+---
+name: Validate Release Versions
+# Check that the package versions, the dependency pins in the .toml files, 
+# and the release tag have the same versions.
+on:
+  workflow_call:
+    inputs:
+      release-tag:
+        description: Release tag to validate against the package versions
+        required: true
+        type: string
+    outputs:
+      version:
+        description: Validated unified package version without the v prefix
+        value: ${{ jobs.release-info.outputs.version }}
+  create:
+  pull_request:
+    branches:
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  release-info:
+    name: Validate unified package versions and dependency pins
+    # The create event has no branch filters, therefore the if below
+    # verifies that this check is done only on 'release/' and 'hotfix/' branches.
+    if: >-
+      inputs.release-tag != '' ||
+      github.event_name == 'pull_request' ||
+      (github.event.ref_type == 'branch' &&
+       (startsWith(github.event.ref, 'release/') ||
+        startsWith(github.event.ref, 'hotfix/')))
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.validate.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate package versions and internal dependency pins
+        id: validate
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release-tag }}
+        run: |
+          set -euo pipefail
+
+          python - <<'PY'
+          import os
+          import re
+          import tomllib
+          from pathlib import Path
+
+          with open("packages/fedbiomed/pyproject.toml", "rb") as f:
+              core = tomllib.load(f)["project"]
+
+          with open("packages/node-api/pyproject.toml", "rb") as f:
+              api = tomllib.load(f)["project"]
+
+          with open("packages/node-ui/pyproject.toml", "rb") as f:
+              ui = tomllib.load(f)["project"]
+
+          core_init = Path(
+              "packages/fedbiomed/src/fedbiomed/__init__.py"
+          ).read_text()
+
+          core_match = re.search(
+              r'^__version__\s*=\s*["\']v?(\d+\.\d+\.\d+)["\']',
+              core_init,
+              re.MULTILINE,
+          )
+          if not core_match:
+              raise SystemExit("Cannot determine core version")
+
+          expected_version = core_match.group(1)
+          tag = os.environ.get("RELEASE_TAG", "")
+          if tag:
+              match = re.fullmatch(r"v(\d+\.\d+\.\d+)", tag)
+              if not match:
+                  raise SystemExit(f"Invalid release tag: {tag}")
+              expected_version = match.group(1)
+
+          versions = {
+              "fedbiomed": core_match.group(1),
+              "node-api": api["version"],
+              "node-ui": ui["version"],
+          }
+
+          for actual in versions.values():
+              if actual != expected_version:
+                  raise SystemExit(
+                      f"Expected unified version {expected_version}, "
+                      f"but package version is {actual}"
+                  )
+
+          internal = {"fedbiomed", "fedbiomed-node-api", "fedbiomed-gui"}
+          extras = core["optional-dependencies"]
+          for context, requirements, expected in (
+              ("Core", core["dependencies"], set()),
+              ("Core[node-api]", extras.get("node-api", []), {"fedbiomed-node-api"}),
+              ("Core[gui]", extras.get("gui", []), {"fedbiomed-gui"}),
+              ("API", api["dependencies"], {"fedbiomed"}),
+              ("GUI", ui["dependencies"], {"fedbiomed-node-api"}),
+              *(
+                  (f"Core[{extra}]", requirements, set())
+                  for extra, requirements in extras.items()
+                  if extra not in {"node-api", "gui"}
+              ),
+          ):
+              pins = []
+              for requirement in requirements:
+                  match = re.match(r"\s*([a-zA-Z0-9_.-]+)", requirement)
+                  if match and re.sub(r"[-_.]+", "-", match[1].lower()) in internal:
+                      pins.append(re.sub(r"\s+", "", requirement))
+              expected_pins = sorted(f"{name}=={expected_version}" for name in expected)
+              if sorted(pins) != expected_pins:
+                  raise SystemExit(f"{context}: expected {expected_pins}, found {pins}")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"version={expected_version}\n")
+
+          print(f"Validated package versions and dependency pins: {expected_version}")
+          PY

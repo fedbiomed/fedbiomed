@@ -15,103 +15,15 @@ concurrency:
 
 jobs:
   release-info:
-    runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.parse.outputs.version }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Parse and validate release tag and version
-        id: parse
-        shell: bash
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-
-          python - <<'PY'
-          import os
-          import re
-          import tomllib
-          from pathlib import Path
-
-          # Validate the unified release tag.
-          tag = os.environ["TAG"]
-          match = re.fullmatch(
-              r"v(\d+\.\d+\.\d+)",
-              tag,
-          )
-          if not match:
-              raise SystemExit(f"Invalid release tag: {tag}")
-
-          expected_version = match.group(1)
-
-          with open("packages/fedbiomed/pyproject.toml", "rb") as f:
-              core = tomllib.load(f)["project"]
-
-          with open("packages/node-api/pyproject.toml", "rb") as f:
-              api = tomllib.load(f)["project"]
-
-          with open("packages/node-ui/pyproject.toml", "rb") as f:
-              ui = tomllib.load(f)["project"]
-
-          core_init = Path(
-              "packages/fedbiomed/src/fedbiomed/__init__.py"
-          ).read_text()
-
-          core_match = re.search(
-              r'^__version__\s*=\s*["\']v?(\d+\.\d+\.\d+)["\']',
-              core_init,
-              re.MULTILINE,
-          )
-          if not core_match:
-              raise SystemExit("Cannot determine core version")
-
-          versions = {
-              "fedbiomed": core_match.group(1),
-              "node-api": api["version"],
-              "node-ui": ui["version"],
-          }
-
-          for actual in versions.values():
-              if actual != expected_version:
-                  raise SystemExit(
-                      f"Tag {tag} expects unified version {expected_version}, "
-                      f"but package version is {actual}"
-                  )
-
-          internal = {"fedbiomed", "fedbiomed-node-api", "fedbiomed-gui"}
-          extras = core["optional-dependencies"]
-          for context, requirements, expected in (
-              ("Core", core["dependencies"], set()),
-              ("Core[node-api]", extras.get("node-api", []), {"fedbiomed-node-api"}),
-              ("Core[gui]", extras.get("gui", []), {"fedbiomed-gui"}),
-              ("API", api["dependencies"], {"fedbiomed"}),
-              ("GUI", ui["dependencies"], {"fedbiomed-node-api"}),
-              *(
-                  (f"Core[{extra}]", requirements, set())
-                  for extra, requirements in extras.items()
-                  if extra not in {"node-api", "gui"}
-              ),
-          ):
-              pins = []
-              for requirement in requirements:
-                  match = re.match(r"\s*([a-zA-Z0-9_.-]+)", requirement)
-                  if match and re.sub(r"[-_.]+", "-", match[1].lower()) in internal:
-                      pins.append(re.sub(r"\s+", "", requirement))
-              expected_pins = sorted(f"{name}=={expected_version}" for name in expected)
-              if sorted(pins) != expected_pins:
-                  raise SystemExit(f"{context}: expected {expected_pins}, found {pins}")
-
-          print(f"Validated release: {tag}")
-          PY
-
-          VERSION="${TAG#v}"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+    name: Verify if version is correctly set in all files
+    uses: ./.github/workflows/release-version-check.yml
+    with:
+      release-tag: ${{ github.ref_name }}
 
   package-compatibility:
     name: Build and test release distributions
     needs: release-info
-    uses: ./.github/workflows/package-compatibility.yml
+    uses: ./.github/workflows/wheel-build-test.yml
 
   publish-core:
     name: Publish Core
