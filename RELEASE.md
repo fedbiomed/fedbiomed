@@ -9,36 +9,6 @@ Release principle: follow the [gitflow](https://www.atlassian.com/git/tutorials/
 back into `develop` (never the release or hotfix branch). This keeps `master` an ancestor of
 `develop`, so a release branch created from `develop` is never behind `master`.
 
-## Version files
-
-Every release and every hotfix updates **all** of these files to the new version
-(`X.Y.Z` below, without the `v` prefix unless shown). The packages pin each other
-to the exact version, so a single outdated file makes the build fail
-(`ResolutionImpossible` when installing the packages, e.g. in the Docker base image).
-
-| File | Field |
-| --- | --- |
-| `packages/fedbiomed/src/fedbiomed/__init__.py` | `__version__ = "vX.Y.Z"` |
-| `packages/fedbiomed/pyproject.toml` | optional dependencies `fedbiomed-node-api==X.Y.Z` and `fedbiomed-gui==X.Y.Z` |
-| `packages/node-api/pyproject.toml` | `version = "X.Y.Z"` and dependency `fedbiomed==X.Y.Z` |
-| `packages/node-api/src/fedbiomed_node_api/__init__.py` | `__version__ = "vX.Y.Z"` |
-| `packages/node-ui/pyproject.toml` | `version = "X.Y.Z"` and dependency `fedbiomed-node-api==X.Y.Z` |
-| `packages/node-ui/src/fedbiomed_gui/__init__.py` | `__version__ = "vX.Y.Z"` |
-| `CITATION.cff` | `version: vX.Y.Z` |
-
-If a package is added to `packages/`, add its version and pins to this table.
-`packages/node-ui/ui/package.json` has its own frontend version and is not part of it.
-
-On a branch created from an older `master` that predates `packages/`, only
-`fedbiomed/__init__.py` and `CITATION.cff` exist: update those.
-
-Check that no file was missed, with `OLD` the previous version:
-```bash
-export OLD=6.5.0
-grep -rnF --include=pyproject.toml --include=__init__.py --include=CITATION.cff \
-  "$OLD" packages CITATION.cff && echo "ERROR: $OLD still present" || echo "OK"
-```
-
 ## pre-release
 
 - it is recommended to use a fresh clone of the repository to avoid any side effect
@@ -58,6 +28,29 @@ git merge-base --is-ancestor origin/master origin/develop \
   && echo "OK" \
   || echo "ERROR: master is not merged into develop, do 'merge master to develop' first"
 ```
+
+Fed-BioMed uses a unified versioning strategy for the core, Node API and GUI packages.
+
+before creating a release, update the package versions and internal dependency pins in the following files:
+
+| File | Values to update |
+| --- | --- |
+| `packages/fedbiomed/src/fedbiomed/__init__.py` | Core `__version__` |
+| `packages/fedbiomed/pyproject.toml` | Node API and GUI optional dependency pins |
+| `packages/node-api/pyproject.toml` | API version and core dependency pin |
+| `packages/node-ui/pyproject.toml` | GUI version and API dependency pin |
+
+**all package versions and internal dependency pins must match the intended release version.**
+
+Update dependency lock files where applicable and verify that the release candidate passes the required tests.
+
+you can run the command below to ensure that no file was missed, with `OLD` the previous version:
+```bash
+export OLD=6.5.0
+grep -rnF --include=pyproject.toml --include=__init__.py --include=CITATION.cff \
+  "$OLD" packages CITATION.cff && echo "ERROR: $OLD still present" || echo "OK"
+```
+
 - set the release version tag for the release (or use this tag directly in commands)
 ```bash
 export RELEASE_TAG=v6.1.0
