@@ -31,7 +31,7 @@ on:
 jobs:
   check-compatibility-on-manual-run:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.push }}
-    uses: ./.github/workflows/package-compatibility.yml
+    uses: ./.github/workflows/wheel-build-test.yml
 
   build-and-push:
     name: Build docker images and push to docker-hub
