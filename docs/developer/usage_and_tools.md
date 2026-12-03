@@ -162,37 +162,7 @@ Next release is integrated under `develop`.
 
 In other words, the `master` and `develop` branches are protected and only writable by Core Developers.
 
-#### Preparing a unified release
-
-Fed-BioMed uses a unified versioning strategy for the core, Node API and GUI packages.
-
-Before creating a release, update the package versions and internal dependency pins in the following files:
-
-| File | Values to update |
-| --- | --- |
-| `packages/fedbiomed/src/fedbiomed/__init__.py` | Core `__version__` |
-| `packages/fedbiomed/pyproject.toml` | Node API and GUI optional dependency pins |
-| `packages/node-api/pyproject.toml` | API version and core dependency pin |
-| `packages/node-ui/pyproject.toml` | GUI version and API dependency pin |
-
-All package versions and internal dependency pins must match the intended release version.
-
-Update dependency lock files where applicable and verify that the release candidate passes the required tests.
-
-Once the release commit is available on the release branch according to the Gitflow process, create a single version tag:
-
-```shell
-git tag vX.Y.Z
-git push origin vX.Y.Z
-```
-
-Replace `X.Y.Z` with the actual release version.
-
-This tag triggers the package release workflow and Docker publication workflow. No separate package-specific tags are required.
-
-The package release workflow validates versions, builds and tests the distributions, publishes the packages to PyPI, creates the GitHub release and deploys the documentation.
-
-See [Continuous Integration](./ci.md#package-compatibility-and-releases) for the release workflow and recovery procedure.
+See `RELEASE.md` on details for how to make a release.
 
 ### Pull request
 
