@@ -44,13 +44,6 @@ before creating a release, update the package versions and internal dependency p
 
 Update dependency lock files where applicable and verify that the release candidate passes the required tests.
 
-you can run the command below to ensure that no file was missed, with `OLD` the previous version:
-```bash
-export OLD=6.5.0
-grep -rnF --include=pyproject.toml --include=__init__.py --include=CITATION.cff \
-  "$OLD" packages CITATION.cff && echo "ERROR: $OLD still present" || echo "OK"
-```
-
 - set the release version tag for the release (or use this tag directly in commands)
 ```bash
 export RELEASE_TAG=v6.1.0

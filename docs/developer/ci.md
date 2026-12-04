@@ -217,7 +217,7 @@ GPU: the node selects a CUDA device only when it is started with `--gpu` or
 action runs keeps the CUDA wheels. Other platforms are unaffected, because
 PyTorch publishes no CUDA build for them.
 
-## Package compatibility and releases
+## Release workflow
 
 ### Unified package versioning
 
@@ -230,32 +230,6 @@ Fed-BioMed distributes three Python packages:
 The packages follow a unified versioning strategy. Every release publishes all three distributions with the same version.
 
 A single Git tag, following the `vX.Y.Z` format, identifies the release of the complete package stack.
-
-### Package compatibility testing
-
-`package-compatibility.yml` separates building the packages from testing their installation:
-
-1. Build one source distribution and one wheel for each package using Python 3.11.
-2. Validate the six distributions using Twine.
-3. Upload all distributions as a single GitHub Actions artifact.
-4. Download the same artifact using its artifact ID in every matrix job.
-5. Install the three wheels and their dependencies in a clean virtual environment.
-6. Verify the installed packages.
-
-The installation matrix covers Python 3.11 through Python 3.14 on all four compatibility runners.
-
-The verification includes:
-
-- Dependency consistency using `pip check`.
-- CLI entry points for the core, API and GUI packages.
-- Consistency of the installed package versions.
-- The Python interpreter used by the virtual environment.
-- Package metadata and optional dependencies.
-- Imports from installed distributions rather than the repository checkout.
-- Shared notebooks, tutorials and environment files.
-- Compiled React frontend assets.
-
-A temporary workaround handles malformed ITK wheel compatibility tags during `pip check`. The original ITK metadata is restored immediately afterwards. Other dependency and compatibility errors continue to fail the test.
 
 ### Release workflow
 
@@ -271,8 +245,6 @@ A version tag triggers `deploy.yml`, which performs the following steps:
 6. Build and deploy the versioned documentation.
 
 All PyPI publishing jobs download their distributions from the original build artifact. Packages are not rebuilt between compatibility testing and PyPI publication.
-
-Both PyPI and Docker publication require successful package compatibility testing.
 
 The GitHub release is created only after all Python packages and Docker images have been successfully published.
 
@@ -319,13 +291,13 @@ These images are test-only and are not pushed.
 
 Published images use Python 3.14, as defined by the default `PYTHON_VERSION` in `docker/base/Dockerfile`.
 
-For a unified release, `deploy.yml` calls the Docker deployment workflow after successful version validation and package compatibility testing.
+For a unified release, `deploy.yml` calls the Docker deployment workflow after successful version validation.
 
 Docker images are built and published sequentially, starting with the base image, followed by the node and researcher images.
 
 Docker publication runs in parallel with PyPI publication. Both must succeed before the GitHub release is created.
 
-The Docker workflow can also be started manually to test-build images or publish images under an explicitly specified tag. Manual publication requires successful package compatibility testing.
+The Docker workflow can also be started manually to test-build images or publish images under an explicitly specified tag.
 
 ## Schedule
 

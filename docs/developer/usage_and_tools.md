@@ -84,7 +84,7 @@ Automatic release deployments update the `latest` documentation alias.
 
 For manual deployments, the workflow checks out the Git tag corresponding to the requested version.
 
-#### Manual build for testing
+#### Manual documentation build for testing
 
 Using the [development environment](./development-environment.md), run the following commands from the repository root:
 

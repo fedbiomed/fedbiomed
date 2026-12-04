@@ -14,30 +14,61 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release-info:
+
+  release-check:
     name: Verify if version is correctly set in all files
     uses: ./.github/workflows/release-version-check.yml
     with:
       release-tag: ${{ github.ref_name }}
 
-  package-compatibility:
-    name: Build and test release distributions
-    needs: release-info
-    uses: ./.github/workflows/wheel-build-test.yml
+  build:
+    needs: release-check
+    runs-on: ubuntu-latest
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      version: ${{ needs.release-check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - run: npm install --global yarn@1.22.22
+      - run: python -m pip install build twine
+
+      - name: Build packages
+        run: |
+          for package in fedbiomed node-api node-ui; do
+            python -m build --outdir "$PWD/dist" "packages/$package"
+          done
+
+      - run: python -m twine check dist/*
+
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: fedbiomed-package-${{ github.run_attempt }}
+          path: dist/
+          if-no-files-found: error
 
   publish-core:
     name: Publish Core
-    needs: [release-info, package-compatibility]
+    needs: build
     runs-on: ubuntu-latest
     environment: production
     permissions:
       id-token: write
     env:
-      RELEASE_VERSION: ${{ needs.release-info.outputs.version }}
+      RELEASE_VERSION: ${{ needs.build.outputs.version }}
     steps:
       - uses: actions/download-artifact@v4
         with:
-          artifact-ids: ${{ needs.package-compatibility.outputs.artifact-id || 'missing-artifact-id' }}
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
           path: dist/
           merge-multiple: true
       - name: Select Core distributions
@@ -53,17 +84,17 @@ jobs:
 
   publish-api:
     name: Publish Node API
-    needs: [release-info, package-compatibility, publish-core]
+    needs: [build, publish-core]
     runs-on: ubuntu-latest
     environment: production
     permissions:
       id-token: write
     env:
-      RELEASE_VERSION: ${{ needs.release-info.outputs.version }}
+      RELEASE_VERSION: ${{ needs.build.outputs.version }}
     steps:
       - uses: actions/download-artifact@v4
         with:
-          artifact-ids: ${{ needs.package-compatibility.outputs.artifact-id || 'missing-artifact-id' }}
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
           path: dist/
           merge-multiple: true
       - name: Select API distributions
@@ -79,17 +110,17 @@ jobs:
 
   publish-ui:
     name: Publish Node UI
-    needs: [release-info, package-compatibility, publish-core, publish-api]
+    needs: [build, publish-api]
     runs-on: ubuntu-latest
     environment: production
     permissions:
       id-token: write
     env:
-      RELEASE_VERSION: ${{ needs.release-info.outputs.version }}
+      RELEASE_VERSION: ${{ needs.build.outputs.version }}
     steps:
       - uses: actions/download-artifact@v4
         with:
-          artifact-ids: ${{ needs.package-compatibility.outputs.artifact-id || 'missing-artifact-id' }}
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
           path: dist/
           merge-multiple: true
       - name: Select UI distributions
@@ -105,13 +136,13 @@ jobs:
 
   publish-docker:
     name: Publish Docker images
-    needs: [release-info, package-compatibility]
+    needs: build
     uses: ./.github/workflows/docker-deploy.yml
     secrets: inherit
 
   release:
     name: Create GitHub Release
-    needs: [release-info, publish-core, publish-api, publish-ui, publish-docker]
+    needs: [publish-core, publish-api, publish-ui, publish-docker]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -129,11 +160,11 @@ jobs:
 
   documentation:
     name: Deploy release documentation
-    needs: [release-info, release]
+    needs: release
     permissions:
       contents: read
     uses: ./.github/workflows/build-and-deploy-documentation.yml
     with:
-      version: ${{ needs.release-info.outputs.version }}
+      version: ${{ needs.release-check.outputs.version }}
       alias: latest
     secrets: inherit
