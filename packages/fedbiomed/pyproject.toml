@@ -130,7 +130,7 @@ researcher = [
 	"jupyter",
 	"ipython",
     "fastapi >=0.115,<0.120",
-	"uvicorn >=0.30,<0.40
+	"uvicorn >=0.30,<0.40"
 ]
 
 node-api = ["fedbiomed-node-api==6.5.1"]
