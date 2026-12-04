@@ -1,273 +1,176 @@
-import copy
 import os
-import tempfile
-import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
-from fedbiomed.common.constants import NODE_STATE_PREFIX, __node_state_version__
-from fedbiomed.common.exceptions import FedbiomedNodeStateManagerError
+import pytest
+from fedbiomed.common.constants import NODE_STATE_PREFIX
+from fedbiomed.common.db import get_database
+from fedbiomed.common.exceptions import (
+    FedbiomedError,
+    FedbiomedNodeStateManagerError,
+    FedbiomedVersionError,
+)
+from fedbiomed.node.db_entries import NodeStateEntry
 from fedbiomed.node.node_state_manager import NodeStateFileName, NodeStateManager
 from testsupport.fake_uuid import FakeUuid
 
+STATE = {
+    "optimizer_state": {"optimizer_type": "Adam", "state_path": "/var/optim"},
+    "testing_dataset": None,
+}
 
-class TestNodeStateManager(unittest.TestCase):
-    def setUp(self) -> None:
-        self.query_patcher = patch("fedbiomed.node.node_state_manager.Query")
-        self.table_patcher = patch("fedbiomed.node.node_state_manager.TinyDB")
 
-        self.temp_dir = tempfile.TemporaryDirectory()
+@pytest.fixture
+def db_path(tmp_path):
+    return str(tmp_path / "node.json")
 
-        self.query_mock = self.query_patcher.start()
-        self.table_mock = self.table_patcher.start()
-        self.test_nsm = NodeStateManager(
-            dir=self.temp_dir.name, node_id="test-node-id", db_path="path/to/db"
-        )
 
-        self.fake_declearn_optimizer_state = {
-            "config": {
-                "lrate": 0.2,
-                "w_decay": 0.0,
-                "regularizers": [],
-                "modules": [
-                    (
-                        "adam",
-                        {"beta_1": 0.9, "beta_2": 0.99, "amsgrad": False, "eps": 1e-07},
-                    )
-                ],
-            },
-            "states": {
-                "modules": [
-                    (
-                        "adam",
-                        {
-                            "steps": 0,
-                            "vmax": None,
-                            "momentum": {"state": 0.0},
-                            "velocity": {"state": 0.0},
-                        },
-                    )
-                ]
-            },
-        }
+@pytest.fixture
+def manager(tmp_path, db_path):
+    return NodeStateManager(dir=str(tmp_path), node_id="node_1", db_path=db_path)
 
-    def tearDown(self) -> None:
-        self.query_patcher.stop()
-        self.table_patcher.stop()
-        self.temp_dir.cleanup()
 
-    def test_node_state_manager_1_fail_to_build(self):
-        query_patcher = patch("fedbiomed.node.node_state_manager.Query")
-        table_mock = MagicMock(table=MagicMock(side_effect=NameError("this is a test")))
-        db_patcher = patch(
-            "fedbiomed.node.node_state_manager.TinyDB", return_value=table_mock
-        )
-        table_patcher = patch("fedbiomed.node.node_state_manager.TinyDB.table")
+@pytest.fixture
+def fake_uuid():
+    with patch("uuid.uuid4", autospec=True, return_value=FakeUuid()):
+        yield NODE_STATE_PREFIX + str(FakeUuid.VALUE)
 
-        query_patcher.start()
-        table_patcher.start()
-        db_patcher.start()
 
-        with self.assertRaises(FedbiomedNodeStateManagerError):
-            _nsm = NodeStateManager(self.temp_dir.name, "test-node-id", "path/to/db")
+def test_added_state_is_returned_as_given(manager, fake_uuid):
+    manager.initialize()
 
-        query_patcher.stop()
-        table_patcher.stop()
-        db_patcher.stop()
+    assert manager.add("exp_1", dict(STATE)) == fake_uuid
+    assert manager.get("exp_1", fake_uuid) == STATE
 
-    @patch("fedbiomed.node.node_state_manager.raise_for_version_compatibility")
-    def test_node_state_manager_2_get(self, raise_for_compatibility_patch):
-        # self.query_patcher = patch('fedbiomed.node.node_state_manager.Query')
-        experiment_id, state_id = "experiment_id", "state_id"
-        self.query_mock.experiment_id = MagicMock(return_value=experiment_id)
-        self.query_mock.state_id = MagicMock(return_value=state_id)
-        self.table_mock.return_value.table.return_value.get.return_value = {
-            "version_node_id": "1.2.3",
-            "state_id": state_id,
-            "experiment_id": experiment_id,
-            "state": {},
-        }
-        test_nsm = self.test_nsm
-        res = test_nsm.get(experiment_id, state_id)
 
-        self.table_mock.return_value.table.return_value.get.assert_called_once_with(
-            (self.query_mock.experiment_id == experiment_id)
-            & (self.query_mock.state_id == state_id)
-        )
-        self.assertIsInstance(res, dict)
-        raise_for_compatibility_patch.assert_called_once()
+def test_add_does_not_change_the_given_state(manager):
+    manager.initialize()
+    state = dict(STATE)
 
-    def test_node_state_manager_3_get_error(self):
-        experiment_id, state_id = "experiment_id", "state_id"
-        # test first error: when returned state is None
-        with patch(
-            "fedbiomed.node.node_state_manager.NodeStateManager._load_state"
-        ) as private_load_state_mock:
-            private_load_state_mock.return_value = None
+    manager.add("exp_1", state)
 
-            with self.assertRaises(FedbiomedNodeStateManagerError):
-                self.test_nsm.get(experiment_id, state_id)
+    assert state == STATE
 
-        # test second error: when database extraction request fails (in `_load_state` private method)
-        self.table_mock.return_value.table.return_value.get.side_effect = RuntimeError(
-            "error raised for the sake of testing!"
-        )
-        with self.assertRaises(FedbiomedNodeStateManagerError):
-            self.test_nsm.get(experiment_id, state_id)
 
-    @patch("uuid.uuid4", autospec=True)
-    def test_node_state_manager_4_add(self, uuid_patch):
-        experiment_id = "experiment_id"
+def test_adding_again_in_a_round_keeps_its_state(manager):
+    manager.initialize()
+    state_id = manager.add("exp_1", {"step": 1})
 
-        # TODO: add states that are framework native (here we are using format that is very similar to Declearn optimizers)
+    with pytest.raises(FedbiomedError, match="FB634"):
+        manager.add("exp_1", {"step": 2})
+    assert manager.get("exp_1", state_id) == {"step": 1}
 
-        expected_state_id = NODE_STATE_PREFIX + str(FakeUuid.VALUE)
-        header = {
-            "version_node_id": str(__node_state_version__),
-            "state_id": expected_state_id,
-            "experiment_id": experiment_id,
-        }
 
-        uuid_patch.return_value = FakeUuid()
+def test_state_is_read_back_by_the_next_round(tmp_path, db_path):
+    previous = NodeStateManager(str(tmp_path), "node_1", db_path)
+    previous.initialize()
+    state_id = previous.add("exp_1", dict(STATE))
 
-        self.query_mock.return_value.state_id = expected_state_id
-        self.test_nsm.initialize()
-        res = self.test_nsm.add(experiment_id, self.fake_declearn_optimizer_state)
+    current = NodeStateManager(str(tmp_path), "node_1", db_path)
+    current.initialize(previous_state_id=state_id)
 
-        # checks
-        expected_state = copy.deepcopy(self.fake_declearn_optimizer_state)
-        expected_state.update(header)
-        self.assertEqual(res, expected_state_id)
-        self.table_mock.return_value.table.return_value.upsert.assert_called_once_with(
-            expected_state, True
-        )
+    assert current.get("exp_1", current.previous_state_id) == STATE
 
-    @patch("uuid.uuid4", autospec=True)
-    def test_node_state_manager_5_add_saving_failure(self, uuid_patch):
-        # test case where private `_save_state` method fails
-        uuid_patch.return_value = FakeUuid()
-        self.table_mock.return_value.table.return_value.upsert = MagicMock(
-            side_effect=RuntimeError("this error is raised for the sake of testing")
-        )
 
-        with self.assertRaises(FedbiomedNodeStateManagerError):
-            self.test_nsm.add(
-                experiment_id="experiment_id", state=self.fake_declearn_optimizer_state
+def test_add_needs_initialize(manager):
+    with pytest.raises(FedbiomedNodeStateManagerError, match="not initialized"):
+        manager.add("exp_1", dict(STATE))
+
+
+@pytest.mark.parametrize(
+    "experiment_id, state_id",
+    [("exp_1", "unknown"), ("exp_2", NODE_STATE_PREFIX + str(FakeUuid.VALUE))],
+    ids=["unknown state", "state of another experiment"],
+)
+def test_get_refuses_state_not_saved_for_the_experiment(
+    manager, fake_uuid, experiment_id, state_id
+):
+    manager.initialize()
+    manager.add("exp_1", dict(STATE))
+
+    with pytest.raises(FedbiomedNodeStateManagerError, match="no entries matching"):
+        manager.get(experiment_id, state_id)
+
+
+def test_get_refuses_state_of_incompatible_version(manager, db_path):
+    with get_database(db_path).transaction() as session:
+        session.add(
+            NodeStateEntry(
+                state_id="s1",
+                experiment_id="exp_1",
+                version_node_id="99",
+                state_entries={},
             )
+        )
 
-    def test_node_state_manager_6_initialize_node_state_manager(self):
-        previous_state_id = "previous_state_id"
-        with patch("os.makedirs") as os_mkdirs_mock:
-            self.test_nsm.initialize(previous_state_id=previous_state_id)
+    with pytest.raises(FedbiomedVersionError, match="FB625"):
+        manager.get("exp_1", "s1")
 
-            expected_path = os.path.join(
-                self.temp_dir.name, "var", "node_state_%s" % "test-node-id"
-            )
-            os_mkdirs_mock.assert_called_once_with(expected_path, exist_ok=True)
 
-        self.assertEqual(previous_state_id, self.test_nsm.previous_state_id)
-        self.assertEqual(self.test_nsm.get_node_state_base_dir(), expected_path)
+def test_initialize_creates_the_node_state_folder(manager, tmp_path):
+    manager.initialize(previous_state_id="previous")
 
-    def test_node_state_manager_7_initialize_node_state_manager_fails(self):
-        with patch("os.makedirs") as os_mkdirs_mock:
-            os_mkdirs_mock.side_effect = PermissionError(
-                "raised for the sake of testing"
-            )
-            with self.assertRaises(FedbiomedNodeStateManagerError):
-                self.test_nsm.initialize()
+    expected = os.path.join(str(tmp_path), "var", "node_state_node_1")
+    assert manager.get_node_state_base_dir() == expected
+    assert os.path.isdir(expected)
+    assert manager.previous_state_id == "previous"
+    assert manager.state_id.startswith(NODE_STATE_PREFIX)
 
-    @patch("uuid.uuid4", autospec=True)
-    def test_node_state_manager_8_generate_folder_and_create_file_name(
-        self, uuid_patch
+
+def test_initialize_for_testing_creates_nothing(manager):
+    manager.initialize(testing=True)
+
+    assert manager.state_id is None
+    assert manager.get_node_state_base_dir() is None
+
+
+def test_initialize_fails_when_folder_cannot_be_created(manager):
+    with patch("os.makedirs", side_effect=PermissionError):
+        with pytest.raises(FedbiomedNodeStateManagerError, match="Failing to create"):
+            manager.initialize()
+
+
+@pytest.mark.parametrize(
+    "element, prefix",
+    [
+        (NodeStateFileName.OPTIMIZER, "optim_state"),
+        (NodeStateFileName.MODEL_WEIGHTS, "persistent_model_weights"),
+        (NodeStateFileName.PREPROC, "preproc"),
+    ],
+    ids=["optimizer", "model weights", "preproc"],
+)
+def test_file_name_is_in_the_experiment_folder(
+    manager, tmp_path, fake_uuid, element, prefix
+):
+    manager.initialize()
+
+    path = manager.generate_folder_and_create_file_name("exp_1", 4, element)
+
+    folder = os.path.join(
+        str(tmp_path), "var", "node_state_node_1", "experiment_id_exp_1"
+    )
+    assert path == os.path.join(folder, f"{prefix}_4_{fake_uuid}")
+    assert os.path.isdir(folder)
+
+
+def test_file_name_needs_initialize(manager):
+    with pytest.raises(
+        FedbiomedNodeStateManagerError, match="has not been initialized"
     ):
-        # testing values for initializing folders for a given experiment and round
-        file_name = "file_name_for_elem_%s_%s"
-        experiment_id, round_nb, opt_file_name = (
-            "experiment_id",
-            4321,
-            MagicMock(spec=NodeStateFileName, value=file_name),
+        manager.generate_folder_and_create_file_name(
+            "exp_1", 4, NodeStateFileName.OPTIMIZER
         )
 
-        uuid_patch.return_value = FakeUuid()
-        state_id = FakeUuid.VALUE
-        with patch("os.makedirs") as os_mkdirs_mock:
-            self.test_nsm.initialize()
-            os_mkdirs_mock.reset_mock()
-            res = self.test_nsm.generate_folder_and_create_file_name(
-                experiment_id, round_nb, opt_file_name
+
+def test_file_name_fails_when_folder_cannot_be_created(manager):
+    manager.initialize()
+
+    with patch("os.makedirs", side_effect=PermissionError):
+        with pytest.raises(FedbiomedNodeStateManagerError, match="Failing to create"):
+            manager.generate_folder_and_create_file_name(
+                "exp_1", 4, NodeStateFileName.OPTIMIZER
             )
 
-            # checks
-            os_mkdirs_mock.assert_called_once_with(
-                os.path.join(
-                    self.test_nsm.get_node_state_base_dir(),
-                    "experiment_id_%s" % experiment_id,
-                ),
-                exist_ok=True,
-            )
 
-        self.assertEqual(
-            res,
-            os.path.join(
-                self.temp_dir.name,
-                "var",
-                "node_state_test-node-id",
-                "experiment_id_%s" % experiment_id,
-                file_name % (str(round_nb), "node_state_%s" % state_id),
-            ),
-        )
-
-    @patch("uuid.uuid4", autospec=True)
-    def test_node_state_manager_9_generate_folder_and_create_file_name_failures(
-        self, uuid_patch
-    ) -> None:
-        file_name = "file_name_for_elem_%s_%s"
-        experiment_id, round_nb, opt_file_name = (
-            "experiment_id",
-            4321,
-            MagicMock(spec=NodeStateFileName, value=file_name),
-        )
-        # raise first exception: case where `node_state_base_dir` has not been found
-        with self.assertRaises(FedbiomedNodeStateManagerError):
-            self.test_nsm.generate_folder_and_create_file_name(
-                experiment_id, round_nb, opt_file_name
-            )
-
-        uuid_patch.return_value = FakeUuid()
-        with patch("os.makedirs") as os_mkdirs_mock:
-            self.test_nsm.initialize()
-            os_mkdirs_mock.reset_mock()
-            os_mkdirs_mock.side_effect = PermissionError(
-                "error raised for the sake of testing"
-            )
-
-            with self.assertRaises(FedbiomedNodeStateManagerError):
-                self.test_nsm.generate_folder_and_create_file_name(
-                    experiment_id, round_nb, opt_file_name
-                )
-
-
-class TestNodeStateFileName(unittest.TestCase):
-    def test_node_state_file_name_1_correct_format_entries(self):
-        # here we test that all entries of NodeStateFIleName enum class respect convention
-
-        for entry_value in NodeStateFileName.list():
-            try:
-                entry_value % ("string_1", "string_2")
-            except TypeError as te:
-                self.assertTrue(
-                    False,
-                    f"error in NodeStateFileName, entry {entry_value} doesn't respect formatting convention"
-                    f" details : {te}",
-                )
-
-    def test_node_state_file_name_2_model_weights_entry(self):
-        """Test that MODEL_WEIGHTS entry exists and formats correctly."""
-        entry = NodeStateFileName.MODEL_WEIGHTS.value
-
-        formatted = entry % ("round_id", "node_state_id")
-
-        self.assertEqual(formatted, "persistent_model_weights_round_id_node_state_id")
-
-
-if __name__ == "__main__":  # pragma: no cover
-    unittest.main()
+@pytest.mark.parametrize("entry", NodeStateFileName.list())
+def test_file_names_take_round_and_state_id(entry):
+    assert entry % ("round", "state") != entry

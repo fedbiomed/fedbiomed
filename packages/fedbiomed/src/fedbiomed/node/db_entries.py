@@ -144,3 +144,15 @@ class ChannelEntry(DatabaseEntry):
     distant_node_id: Mapped[str] = mapped_column(primary_key=True)
     local_key: Mapped[bytes]
     n2n_channel_version: Mapped[str]
+
+
+class NodeStateEntry(DatabaseEntry):
+    """State a node keeps from one round, or processing step, to the next of an experiment."""
+
+    __tablename__ = "Node_states"
+
+    state_id: Mapped[str] = mapped_column(primary_key=True)
+    experiment_id: Mapped[str]
+    version_node_id: Mapped[str]
+    # Saved by each caller, which reads it back: round or processing step content
+    state_entries: Mapped[dict[str, Any]] = mapped_column(JSON)
