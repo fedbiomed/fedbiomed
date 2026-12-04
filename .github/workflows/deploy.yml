@@ -1,61 +1,170 @@
 ---
 name: Deploy Fed-BioMed Package
-description: |
-  Publishes a tagged release to PyPI and opens the GitHub release. Both depend on
-  package-compatibility.yml, so a failing package check blocks publication.
+# Tests all three packages before publishing them in dependency order.
 on:
   push:
     tags:
-      - "*"
+      - 'v*.*.*'  # Triggers on tags like v1.2.3
 
 permissions:
   contents: read
 
-jobs:
-  package-compatibility:
-    name: Build and test release package
-    uses: ./.github/workflows/package-compatibility.yml
-    permissions:
-      contents: read
+concurrency:
+  group: pypi-release-${{ github.ref }}
+  cancel-in-progress: false
 
-  publish:
-    name: upload release to PyPI
+jobs:
+
+  release-check:
+    name: Verify if version is correctly set in all files
+    uses: ./.github/workflows/release-version-check.yml
+    with:
+      release-tag: ${{ github.ref_name }}
+
+  build:
+    needs: release-check
+    runs-on: ubuntu-latest
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      version: ${{ needs.release-check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - run: npm install --global yarn@1.22.22
+      - run: python -m pip install build twine
+
+      - name: Build packages
+        run: |
+          for package in fedbiomed node-api node-ui; do
+            python -m build --outdir "$PWD/dist" "packages/$package"
+          done
+
+      - run: python -m twine check dist/*
+
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: fedbiomed-package-${{ github.run_attempt }}
+          path: dist/
+          if-no-files-found: error
+
+  publish-core:
+    name: Publish Core
+    needs: build
     runs-on: ubuntu-latest
     environment: production
-    needs: package-compatibility
     permissions:
       id-token: write
+    env:
+      RELEASE_VERSION: ${{ needs.build.outputs.version }}
     steps:
-      - name: Download built files
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
-          name: fedbiomed-package
-          path: ./dist/
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: dist/
+          merge-multiple: true
+      - name: Select Core distributions
+        shell: bash
+        run: |
+          mkdir publish-dist
+          cp "dist/fedbiomed-${RELEASE_VERSION}-py3-none-any.whl" \
+             "dist/fedbiomed-${RELEASE_VERSION}.tar.gz" publish-dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: publish-dist/
+          skip-existing: true
 
-      - name: Publish package distributions to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
-        # Uncomment for testing
-        # with:
-        #   repository-url: https://test.pypi.org/legacy/
+  publish-api:
+    name: Publish Node API
+    needs: [build, publish-core]
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      id-token: write
+    env:
+      RELEASE_VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: dist/
+          merge-multiple: true
+      - name: Select API distributions
+        shell: bash
+        run: |
+          mkdir publish-dist
+          cp "dist/fedbiomed_node_api-${RELEASE_VERSION}-py3-none-any.whl" \
+             "dist/fedbiomed_node_api-${RELEASE_VERSION}.tar.gz" publish-dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: publish-dist/
+          skip-existing: true
+
+  publish-ui:
+    name: Publish Node UI
+    needs: [build, publish-api]
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      id-token: write
+    env:
+      RELEASE_VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: dist/
+          merge-multiple: true
+      - name: Select UI distributions
+        shell: bash
+        run: |
+          mkdir publish-dist
+          cp "dist/fedbiomed_gui-${RELEASE_VERSION}-py3-none-any.whl" \
+             "dist/fedbiomed_gui-${RELEASE_VERSION}.tar.gz" publish-dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: publish-dist/
+          skip-existing: true
+
+  publish-docker:
+    name: Publish Docker images
+    needs: build
+    uses: ./.github/workflows/docker-deploy.yml
+    secrets: inherit
 
   release:
-    name: Release pushed tag
+    name: Create GitHub Release
+    needs: [publish-core, publish-api, publish-ui, publish-docker]
     runs-on: ubuntu-latest
-    needs: package-compatibility
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      
       - name: Extract latest changes
         run: ./scripts/changelog
 
-      - name: Download built files
-        uses: actions/download-artifact@v4
-        with:
-          name: fedbiomed-package
-
-      - name: Make Github Release
+      - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           name: Fed-BioMed Release ${{ github.ref_name }}
           body_path: ./latest_version_changes.txt
+
+  documentation:
+    name: Deploy release documentation
+    needs: release
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build-and-deploy-documentation.yml
+    with:
+      version: ${{ needs.release-check.outputs.version }}
+      alias: latest
+    secrets: inherit

@@ -9,9 +9,7 @@ description: |
   builds them as a test and publishes nothing.
 
 on:
-  push:
-    tags:
-      - 'v*.*.*'  # Triggers on tags like v1.2.3
+  workflow_call:
   pull_request:
     branches:
       - master
@@ -31,6 +29,7 @@ on:
         type: string
 
 jobs:
+
   build-and-push:
     name: Build docker images and push to docker-hub
     runs-on: ubuntu-latest
@@ -84,7 +83,7 @@ jobs:
           # requires a "tag" too. Every other trigger builds without
           # pushing, so a trigger added later cannot reach Docker Hub by
           # omission.
-          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF_TYPE" == "tag" ]]; then
             echo "TEST_BUILD=false" >> $GITHUB_OUTPUT
           elif [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "${{ inputs.push }}" == "true" ]]; then
             if [[ -z "${{ inputs.tag }}" ]]; then
