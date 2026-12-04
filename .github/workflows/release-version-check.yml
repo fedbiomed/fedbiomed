@@ -17,6 +17,9 @@ on:
   pull_request:
     branches:
       - master
+  push:
+    tags:
+      - '**'
 
 permissions:
   contents: read
@@ -24,12 +27,14 @@ permissions:
 jobs:
   release-info:
     name: Validate unified package versions and dependency pins
-    # The create event has no branch filters, therefore the if below
-    # verifies that this check is done only on 'release/' and 'hotfix/' branches.
+    # Check if the PR for master is a release or a hotfix
+    # All other PRs, and git tags with incorrect format are rejected (tags should be v/x.x.x)
     if: >-
       inputs.release-tag != '' ||
       github.event_name == 'pull_request' ||
-      (github.event.ref_type == 'branch' &&
+      (github.event_name == 'push' && github.ref_type == 'tag') ||
+      (github.event_name == 'create' &&
+       github.event.ref_type == 'branch' &&
        (startsWith(github.event.ref, 'release/') ||
         startsWith(github.event.ref, 'hotfix/')))
     runs-on: ubuntu-latest
@@ -41,9 +46,15 @@ jobs:
         id: validate
         shell: bash
         env:
-          RELEASE_TAG: ${{ inputs.release-tag }}
+          RELEASE_TAG: ${{ inputs.release-tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+          PR_BRANCH: ${{ github.head_ref }}
         run: |
           set -euo pipefail
+
+          if [[ -n "$PR_BRANCH" && "$PR_BRANCH" != release/* && "$PR_BRANCH" != hotfix/* ]]; then
+            echo "::error::Master PRs should originate from release/ or hotfix/ branches."
+            exit 1
+          fi
 
           python - <<'PY'
           import os
@@ -77,6 +88,8 @@ jobs:
           if tag:
               match = re.fullmatch(r"v(\d+\.\d+\.\d+)", tag)
               if not match:
+                  print(f"::error::Invalid release tag: {tag}. Expected vX.Y.Z."
+                  f"Where X is the major version, Y is the minor and Z is the patch.")
                   raise SystemExit(f"Invalid release tag: {tag}")
               expected_version = match.group(1)
 
