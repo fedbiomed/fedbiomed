@@ -83,13 +83,14 @@ class NodeStateManager:
 
         Args:
             experiment_id: the experiment for which a state is requested
-            state_id: the unique identifier of the experiment
+            state_id: the unique identifier of the state
 
         Returns:
             the state, as given to `add`
 
         Raises:
             FedbiomedNodeStateManagerError: no matching state in the database
+            FedbiomedVersionError: the state was saved by an incompatible version
         """
         logger.debug(
             f"Loading node state: experiment_id={experiment_id} state_id={state_id}"
@@ -115,7 +116,7 @@ class NodeStateManager:
         return entry.state_entries
 
     def add(self, experiment_id: str, state: Dict[str, Any]) -> str:
-        """Saves the state of the current round, replacing the one already saved if any.
+        """Saves the state of the current round.
 
         Args:
             experiment_id: experiment the state belongs to
@@ -126,6 +127,7 @@ class NodeStateManager:
 
         Raises:
             FedbiomedNodeStateManagerError: state manager is not initialized
+            FedbiomedError: a state is already saved with the current state ID
         """
 
         if self._state_id is None:
@@ -134,7 +136,7 @@ class NodeStateManager:
             )
 
         with self._database.transaction() as session:
-            session.merge(
+            session.add(
                 NodeStateEntry(
                     state_id=self._state_id,
                     experiment_id=experiment_id,
@@ -222,7 +224,6 @@ class NodeStateManager:
             raise FedbiomedNodeStateManagerError(
                 f"{ErrorNumbers.FB323.value}: Failing to create directories {base_dir}"
             ) from e
-        # TODO catch exception here
         file_name = element.value % (sequence_nb, self._state_id)
         path = os.path.join(base_dir, file_name)
         logger.debug(
@@ -239,11 +240,10 @@ class NodeStateManager:
         """
         self._state_id = NODE_STATE_PREFIX + str(uuid.uuid4())
         logger.debug(f"Generated new node state id: state_id={self._state_id}")
-        # TODO: would be better to check if state_id doesn't belong to the database
         return self._state_id
 
     def _check_version(self, version: str):
-        """Checks that database entry version matches the current version of FedBioMed.
+        """Checks that database entry version matches the current node state version.
 
         Args:
             version: version found in the DataBase entries.

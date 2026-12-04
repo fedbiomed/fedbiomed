@@ -537,7 +537,7 @@ class _FedCombatJobs:
             dict containing the state values read from the node state manager
         """
         state = self._node_state_manager.get(
-            self._experiment_id, self._node_state_manager._previous_state_id
+            self._experiment_id, self._node_state_manager.previous_state_id
         )
 
         preproc_path = state["preproc_state"]["preproc_params_path"]

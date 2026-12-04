@@ -5,6 +5,7 @@ import pytest
 from fedbiomed.common.constants import NODE_STATE_PREFIX
 from fedbiomed.common.db import get_database
 from fedbiomed.common.exceptions import (
+    FedbiomedError,
     FedbiomedNodeStateManagerError,
     FedbiomedVersionError,
 )
@@ -50,12 +51,13 @@ def test_add_does_not_change_the_given_state(manager):
     assert state == STATE
 
 
-def test_adding_again_in_a_round_replaces_its_state(manager):
+def test_adding_again_in_a_round_keeps_its_state(manager):
     manager.initialize()
-    manager.add("exp_1", {"step": 1})
-    state_id = manager.add("exp_1", {"step": 2})
+    state_id = manager.add("exp_1", {"step": 1})
 
-    assert manager.get("exp_1", state_id) == {"step": 2}
+    with pytest.raises(FedbiomedError, match="FB634"):
+        manager.add("exp_1", {"step": 2})
+    assert manager.get("exp_1", state_id) == {"step": 1}
 
 
 def test_state_is_read_back_by_the_next_round(tmp_path, db_path):
@@ -127,17 +129,26 @@ def test_initialize_fails_when_folder_cannot_be_created(manager):
             manager.initialize()
 
 
-def test_file_name_is_in_the_experiment_folder(manager, tmp_path, fake_uuid):
+@pytest.mark.parametrize(
+    "element, prefix",
+    [
+        (NodeStateFileName.OPTIMIZER, "optim_state"),
+        (NodeStateFileName.MODEL_WEIGHTS, "persistent_model_weights"),
+        (NodeStateFileName.PREPROC, "preproc"),
+    ],
+    ids=["optimizer", "model weights", "preproc"],
+)
+def test_file_name_is_in_the_experiment_folder(
+    manager, tmp_path, fake_uuid, element, prefix
+):
     manager.initialize()
 
-    path = manager.generate_folder_and_create_file_name(
-        "exp_1", 4, NodeStateFileName.OPTIMIZER
-    )
+    path = manager.generate_folder_and_create_file_name("exp_1", 4, element)
 
     folder = os.path.join(
         str(tmp_path), "var", "node_state_node_1", "experiment_id_exp_1"
     )
-    assert path == os.path.join(folder, f"optim_state_4_{fake_uuid}")
+    assert path == os.path.join(folder, f"{prefix}_4_{fake_uuid}")
     assert os.path.isdir(folder)
 
 
