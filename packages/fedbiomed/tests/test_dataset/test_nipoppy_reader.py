@@ -2,7 +2,6 @@ import subprocess
 import sys
 
 import pytest
-
 from fedbiomed.common.dataset_reader._nipoppy_reader import NipoppyReader
 from fedbiomed.common.exceptions import FedbiomedError
 
@@ -31,7 +30,7 @@ def test_reader_without_nipoppy_raises(tmp_path, mocker):
 
 
 def test_get_sessions_and_schema_read_phenotypes_once(tmp_path, mocker):
-    pytest.importorskip("nipoppy")
+    mocker.patch.dict(sys.modules, {"nipoppy": mocker.MagicMock()})
     from testsupport.fake_nipoppy_reader import make_nipoppy_phenotypes
 
     retriever = mocker.patch("nipoppy.NipoppyDataRetriever").return_value
