@@ -46,7 +46,6 @@ All workflow definitions are under `.github/workflows`.
 | `fbm-generic-test.yml` | Base implementation, used by the other workflows for documentation, unit, MNIST, and ordinary E2E jobs; also provides the configurable manual test UI | Called by other workflows or started manually |
 | `end-to-end.yml` | Ordinary E2E testing, with optional manually supplied JSON matrices | Monday to Friday at 23:00 UTC, push to `master`, or manual |
 | `endurance-tests.yml` | Long-running endurance tests on the Python endpoints | Saturday at 09:00 UTC or manual |
-| `package-compatibility.yml` | Builds and tests all three package distributions across the supported matrix | Monday at 03:00 UTC, manual, or called by the release workflow |
 | `test-docker.yml` | Tests if public docker images can be build for all python versions | Monday to Friday at 20:00 UTC or manual |
 | `deploy.yml` | Validates unified versions, tests release artifacts, publishes packages in dependency order to PyPi, creates the GitHub release, and triggers documentation deployment | Version tag push |
 | `docker-deploy.yml` | Builds public base, node, and researcher docker images, and publishes them to Docker Hub when a version tag triggered the run | Version tag or manual |
@@ -233,18 +232,19 @@ A single Git tag, following the `vX.Y.Z` format, identifies the release of the c
 
 ### Release workflow
 
+The workflow `release-version-check.yml` runs when a `release/vX.X.X` or `hotfix/<custom-hotfix-name>` branch is created on GitHub, on PRs targeting `master`, and on tag pushes. It checks that the package versions of core, Node API and Node GUI packages and their dependency pins in `pyproject` files are the same. PRs to `master` must originate from `release/vX.Y.Z` or `hotfix/*` branches; tags must use `vX.Y.Z` and match the package versions.
+
 A version tag triggers `deploy.yml`, which performs the following steps:
 
-1. Validate the release tag and the versions of all three packages.
-2. Validate exact internal dependency pins.
-3. Build and test the release distributions using `package-compatibility.yml`.
-4. Publish the Python packages and Docker images in parallel:
+1. Call `release-version-check.yml` to validate the release tag and package versions.
+2. In the same check, validate exact internal dependency pins in the `pyproject.toml` files.
+3. Publish the Python packages and Docker images in parallel:
     - Publish the core Fedbiomed package, followed by the Node API and Node GUI packages, to PyPI.
     - Build and publish the base, node and researcher images to Docker Hub.
-5. Create the GitHub release using the latest changes extracted from `CHANGELOG.md`.
-6. Build and deploy the versioned documentation.
+4. Once published successfully to PyPi and Dockerhub; create the GitHub release using the latest changes extracted from `CHANGELOG.md`.
+5. Build and deploy the versioned documentation.
 
-All PyPI publishing jobs download their distributions from the original build artifact. Packages are not rebuilt between compatibility testing and PyPI publication.
+All PyPI publishing jobs download their distributions from the original build artifact.
 
 The GitHub release is created only after all Python packages and Docker images have been successfully published.
 
@@ -320,7 +320,6 @@ GitHub cron expressions use UTC and have five fields:
 | `0 9 * * 6` | `endurance-tests.yml` | Saturday at 09:00 UTC |
 | `0 18 * * 1-5` | `build-test.yml` | Monday to Friday at 18:00 UTC |
 | `0 1 * * 1` | `runner-maintenance.yml` | Monday at 01:00 UTC |
-| `0 3 * * 1` | `package-compatibility.yml` | Monday at 03:00 UTC |
 
 Scheduled workflows always execute from the repository's default branch.
 Changing a cron entry on a feature branch does not make that schedule active

@@ -67,7 +67,7 @@ The documentation is built using MkDocs, with Mike managing documentation versio
 
 Documentation deployment is triggered in two ways:
 
-- **Automatic release deployment:** The `deploy.yml` workflow calls `build-and-deploy-documentation.yml` after all three Python packages have been successfully published to PyPI and the GitHub release has been created.
+- **Automatic release deployment:** The `deploy.yml` workflow calls `build-and-deploy-documentation.yml` after all three Python packages have been successfully published to PyPI and Dockerhub; and the GitHub release has been created.
 - **Manual deployment:** The `build-and-deploy-documentation.yml` workflow can be started manually by specifying an existing release version and, optionally, a documentation alias.
 
 Automatic release deployments update the `latest` documentation alias.
@@ -103,7 +103,7 @@ pdm run mkdocs build
 
 These commands allow developers to verify changes to documentation files and Python docstrings before submitting a pull request.
 
-For more information about the release workflow, see [Continuous Integration](./ci.md#package-compatibility-and-releases).
+For more information about the release workflow, see [RELEASE.md](../../RELEASE.md).
 
 ## Roles and accesses
 

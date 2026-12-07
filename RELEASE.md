@@ -42,6 +42,10 @@ before creating a release, update the package versions and internal dependency p
 
 **all package versions and internal dependency pins must match the intended release version.**
 
+For releases and hotfixes, the `release-version-check.yml` workflow runs when a `release/vX.X.X` or `hotfix/<custom-hotfix-name>` branch is created on GitHub, on PRs targeting `master`, and on tag pushes. It checks that the package versions of core, Node API and Node GUI packages in their version files and their dependency pins in `pyproject` files are the same. It also checks that the created release tag in Git follows the convention `vX.Y.Z` and matches the package versions.
+
+This workflow will block the release if the aforementioned checks fail to prevent a version mismatch. It will print where the mismatch is in the error message on GitHub. Feel free to consult the [CI release workflow](docs/developer/ci.md#release-workflow) to see the details of the workflow.
+
 Update dependency lock files where applicable and verify that the release candidate passes the required tests.
 
 - set the release version tag for the release (or use this tag directly in commands)
