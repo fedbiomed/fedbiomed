@@ -156,3 +156,57 @@ class NodeStateEntry(DatabaseEntry):
     version_node_id: Mapped[str]
     # Saved by each caller, which reads it back: round or processing step content
     state_entries: Mapped[dict[str, Any]] = mapped_column(JSON)
+
+
+class NodeProcessStateEntry(DatabaseEntry):
+    """State of the node process, as last set by the CLI or the GUI that manages it."""
+
+    __tablename__ = "NodeProcessState"
+    # Reads are polled by the GUI; writes record who started or stopped the node
+    __security_log__ = DatabaseEntry.SecurityLog.WRITES
+
+    node_id: Mapped[str] = mapped_column(primary_key=True)
+    node_name: Mapped[str]
+    # A `NodeProcessManager.State` value
+    state: Mapped[str]
+    action: Mapped[str]
+    pid: Mapped[int]
+    reason: Mapped[str | None] = mapped_column(default=None)
+    actor: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
+    # UTC ISO-8601 strings, which compare in time order
+    updated_at: Mapped[str | None] = mapped_column(default=None)
+    started_at: Mapped[str | None] = mapped_column(default=None)
+    stopped_at: Mapped[str | None] = mapped_column(default=None)
+    exit_code: Mapped[int | None] = mapped_column(default=None)
+    node_args: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
+    background: Mapped[bool | None] = mapped_column(default=None)
+
+
+class NodeConnectionStateEntry(DatabaseEntry):
+    """State of the node's channel to the researcher, as the node observed it.
+
+    Each change adds a row: the newest is the current state, the others its history.
+    `certificate` carries the peer certificate's audit fields, never key material.
+    """
+
+    __tablename__ = "NodeConnectionState"
+    # Reads are polled by the GUI and on each retry to reach the researcher
+    __security_log__ = DatabaseEntry.SecurityLog.WRITES
+
+    id: Mapped[int] = mapped_column(primary_key=True, init=False)
+    node_id: Mapped[str]
+    # A `ClientStatus` name, lowercase
+    state: Mapped[str]
+    host: Mapped[str]
+    port: Mapped[str]
+    researcher_id: Mapped[str | None] = mapped_column(default=None)
+    mtls: Mapped[bool | None] = mapped_column(default=None)
+    identity_verified: Mapped[bool | None] = mapped_column(default=None)
+    operation: Mapped[str | None] = mapped_column(default=None)
+    reason: Mapped[str | None] = mapped_column(default=None)
+    certificate: Mapped[dict[str, str] | None] = mapped_column(JSON, default=None)
+    # UTC ISO-8601 strings, which compare in time order
+    started_at: Mapped[str | None] = mapped_column(default=None)
+    updated_at: Mapped[str | None] = mapped_column(default=None)
+    last_error: Mapped[str | None] = mapped_column(default=None)
+    last_error_at: Mapped[str | None] = mapped_column(default=None)
