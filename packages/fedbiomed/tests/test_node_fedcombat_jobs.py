@@ -40,7 +40,7 @@ class DummyDatasetManager:
 
 class DummyNodeStateManager:
     def __init__(self, state_path):
-        self._previous_state_id = "prev_state"
+        self.previous_state_id = "prev_state"
         self._state_path = str(state_path)
         self.add_calls = []
         self.get_return = {"preproc_state": {"preproc_params_path": self._state_path}}

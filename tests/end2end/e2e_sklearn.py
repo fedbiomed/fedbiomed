@@ -9,7 +9,6 @@ End to End test module for testing  Sklearn training plans using:
 
 """
 
-import json
 import os
 import time
 
@@ -28,14 +27,6 @@ from experiments.training_plans.sklearn import (
     SklearnCSVTrainingPlan,
     SkLearnMedNistTrainingPlan,
 )
-from helpers import (
-    add_dataset_to_node,
-    clear_experiment_data,
-    generate_sklearn_classification_dataset,
-    get_data_folder,
-)
-
-from fedbiomed.common.constants import DB_PREFIX, VAR_FOLDER_NAME
 from fedbiomed.common.metrics import MetricTypes
 from fedbiomed.common.optimizers.declearn import (
     ScaffoldServerModule,
@@ -46,8 +37,15 @@ from fedbiomed.common.optimizers.declearn import (
 from fedbiomed.common.optimizers.optimizer import Optimizer
 from fedbiomed.common.serializer import Serializer
 from fedbiomed.common.utils import SHARE_DIR
+from fedbiomed.node.node_state_manager import NodeStateManager
 from fedbiomed.researcher.aggregators.fedavg import FedAverage
 from fedbiomed.researcher.federated_workflows import Experiment
+from helpers import (
+    add_dataset_to_node,
+    clear_experiment_data,
+    generate_sklearn_classification_dataset,
+    get_data_folder,
+)
 
 
 # Set up nodes and start
@@ -552,30 +550,10 @@ def test_12_sklearn_mnist_perceptron_with_tagged_parameters(setup):
     state_id_node_1 = reply[rounds - 1][node_1_id]["state_id"]
     experiment_id = reply[rounds - 1][node_1_id]["experiment_id"]
 
-    db_path = os.path.join(node_1.root, VAR_FOLDER_NAME, f"{DB_PREFIX}{node_1_id}.json")
-    try:
-        with open(db_path, "r") as f:
-            db_content = json.load(f)
-    except FileNotFoundError:
-        pytest.fail(f"Node DB file not found at expected path: {db_path}")
-    except json.JSONDecodeError as e:
-        pytest.fail(f"Node DB file is not valid JSON: {e}")
-
-    # Retrieve node state
-    node_1_state = next(
-        (
-            state
-            for state in db_content["Node_states"].values()
-            if state["state_id"] == state_id_node_1
-            and state["experiment_id"] == experiment_id
-        ),
-        None,
+    node_state_manager = NodeStateManager(
+        node_1.root, node_1_id, node_1.getpath("default", "db")
     )
-    assert node_1_state is not None, (
-        f"No matching Node_state found for "
-        f"state_id={state_id_node_1}, "
-        f"experiment_id={experiment_id}"
-    )
+    node_1_state = node_state_manager.get(experiment_id, state_id_node_1)
 
     try:
         model_weights_path = node_1_state["persistent_model_weights"]["state_path"]

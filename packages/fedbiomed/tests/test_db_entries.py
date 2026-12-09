@@ -8,6 +8,7 @@ from fedbiomed.node.db_entries import (
     DlbEntry,
     DlpEntry,
     DynamicDatasetEntry,
+    NodeStateEntry,
 )
 from sqlalchemy import delete, inspect, select
 
@@ -21,7 +22,14 @@ def db_path(tmp_path):
 def database(db_path):
     database = get_database(db_path)
     database.create_tables(
-        [DatasetEntry, DynamicDatasetEntry, DlpEntry, DlbEntry, ChannelEntry]
+        [
+            DatasetEntry,
+            DynamicDatasetEntry,
+            DlpEntry,
+            DlbEntry,
+            ChannelEntry,
+            NodeStateEntry,
+        ]
     )
     return database
 
@@ -83,6 +91,20 @@ def _channel(**kwargs):
     }
 
 
+def _node_state(**kwargs):
+    return {
+        "state_id": "node_state_1",
+        "experiment_id": "exp_1",
+        "version_node_id": "2",
+        # Nested dicts and unset values are kept as saved
+        "state_entries": {
+            "optimizer_state": None,
+            "persistent_model_weights": {"state_path": "/var/weights"},
+        },
+        **kwargs,
+    }
+
+
 def _add(database, *entries):
     with database.transaction() as session:
         session.add_all(entries)
@@ -130,6 +152,7 @@ def test_dataset_id_is_generated_unless_given(model, data, prefix):
         (DlpEntry, "dlp_1", _dlp()),
         (DlbEntry, "dlb_1", _dlb()),
         (ChannelEntry, "node_2", _channel()),
+        (NodeStateEntry, "node_state_1", _node_state()),
     ],
 )
 def test_entry_round_trip(database, model, entry_id, data):
