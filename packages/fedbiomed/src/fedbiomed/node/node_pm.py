@@ -16,22 +16,14 @@ from types import FrameType
 from typing import Any, Dict, List, Optional, Union
 
 import psutil
+from sqlalchemy import delete, select
 
 from fedbiomed.common.constants import ErrorNumbers
+from fedbiomed.common.db import get_database
 from fedbiomed.common.exceptions import FedbiomedError
 from fedbiomed.common.logger import DEFAULT_APPLICATION_LOG_FILE, logger
 from fedbiomed.node.config import NodeConfig
-from fedbiomed.node.dataset_manager._db_dataclasses import (
-    NodeConnectionStateEntry,
-    NodeConnectionStateHistoryEntry,
-    NodeProcessStateEntry,
-)
-from fedbiomed.node.dataset_manager._db_tables import (
-    NodeConnectionStateHistoryTable,
-    NodeConnectionStateTable,
-    NodeProcessStateHistoryTable,
-    NodeProcessStateTable,
-)
+from fedbiomed.node.db_entries import NodeConnectionStateEntry, NodeProcessStateEntry
 from fedbiomed.node.node import Node
 from fedbiomed.transport.client import ClientStatus
 
@@ -43,21 +35,10 @@ DEFAULT_NODE_ARGS = {
 }
 
 
-class NodeState(enum.Enum):
-    RUNNING = "running"
-    STOPPING = "stopping"
-    STOPPED = "stopped"
-    UNKNOWN = "unknown"  # used only in route layer as a fallback
-
-
-def _utc_isoformat(moment: datetime) -> str:
-    """Return the given UTC time as an ISO-8601 string."""
+def _utc_now(ago: timedelta = timedelta()) -> str:
+    """Return the current UTC time, minus `ago`, as an ISO-8601 string."""
+    moment = datetime.now(timezone.utc) - ago
     return moment.replace(microsecond=0).isoformat().replace("+00:00", "Z")
-
-
-def _utc_now() -> str:
-    """Return the current UTC time as an ISO-8601 string."""
-    return _utc_isoformat(datetime.now(timezone.utc))
 
 
 def _node_signal_trigger_term() -> None:
@@ -202,42 +183,30 @@ def _start_node_process(config_path: str, node_args: Union[str, dict]) -> None:
 
 
 class NodeProcessManager:
-    """Manages a single node subprocess. This node subprocess is the one where whose config is passed during initialization."""
+    """Manages the node subprocess of a configuration, and its state in the node database."""
+
+    # Tables this manager owns; the only ones it reads or writes
+    MODELS = (NodeProcessStateEntry,)
+
+    class State(enum.Enum):
+        """State of the node process."""
+
+        RUNNING = "running"
+        STOPPING = "stopping"
+        STOPPED = "stopped"
+        UNKNOWN = "unknown"  # no state saved: the node was never started
 
     def __init__(self, config: NodeConfig) -> None:
-        """Initialize the NodeProcessManager with the given configuration.
+        """Initialize with the node's database, creating the missing `MODELS` tables.
 
         Args:
-            config: Node configuration object that the manager will use to spawn the node subprocess and manage its state.
+            config: Configuration of the node to spawn and manage.
         """
         self._config = config
-        self._node_id: str | None = config.get("default", "id")
-        self._node_name: str | None = config.get("default", "name")
-
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------
-
-    def _get_state_table(self) -> NodeProcessStateTable:
-        """Get the state table instance."""
-        return NodeProcessStateTable(self._config.getpath("default", "db"))
-
-    def _get_history_table(self) -> NodeProcessStateHistoryTable:
-        """Get the history table instance."""
-        return NodeProcessStateHistoryTable(self._config.getpath("default", "db"))
-
-    def _cleanup_process_state_history(self, days: int = 30) -> None:
-        """Remove process-state history entries older than the given number of days.
-
-        Args:
-            days: Number of days to retain. Defaults to 30.
-        """
-        cutoff = _utc_isoformat(datetime.now(timezone.utc) - timedelta(days=days))
-
-        try:
-            self._get_history_table().delete_older_than(cutoff)
-        except Exception as e:
-            logger.warning(f"Could not clean up old node process history entries: {e}")
+        self._node_id = config.get("default", "id")
+        self._node_name = config.get("default", "name")
+        self._database = get_database(config.getpath("default", "db"))
+        self._database.create_tables(self.MODELS)
 
     @staticmethod
     def _build_actor(actor: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -267,106 +236,107 @@ class NodeProcessManager:
         base.update({key: value for key, value in actor.items() if key in allowed})
         return base
 
-    def _set_process_state(
+    def _record_start(
         self,
         *,
         pid: int,
-        state: NodeState,
-        action: str,
-        actor: Optional[Dict[str, Any]] = None,
-        reason: Optional[str] = None,
-        exit_code: Optional[int] = None,
-        node_args: Optional[Dict[str, Any]] = None,
-        background: Optional[bool] = None,
+        node_args: Dict[str, Any],
+        background: bool,
+        actor: Optional[Dict[str, Any]],
+        reason: Optional[str],
     ) -> None:
-        """Persist the current process state if the node DB is available.
+        """Saves the state of a process just started, in place of the previous one.
+
+        A database failure is logged, not raised: the process runs anyway.
 
         Args:
-            state: The new state of the node.
-            action: The action that triggered the state change.
+            pid: PID of the started process.
+            node_args: Arguments the process was started with.
+            background: Whether the process runs in the background.
             actor: Optional user/source metadata for process state attribution.
-            reason: Optional reason for the state change.
-            exit_code: Optional exit code for the process.
-            node_args: Effective arguments used to start the node process.
-            background: Whether the node process runs in the background.
+            reason: Optional reason for starting the process.
         """
-        if (
-            not self._get_state_table()
-            or not self._get_history_table()
-            or not self._node_id
-            or not self._node_name
-        ):
-            return
-
+        now = _utc_now()
         try:
-            now = _utc_now()
-            existing = self._get_state_table().get_by_id(self._node_id) or {}
-            effective_node_args = existing.get("node_args")
-            if node_args is not None:
-                effective_node_args = (
-                    dict(effective_node_args)
-                    if isinstance(effective_node_args, dict)
-                    else {}
-                )
-                effective_node_args.update(node_args)
-
-            entry = NodeProcessStateEntry(
-                pid=pid,
-                state=state.value,
-                node_id=self._node_id,
-                node_name=self._node_name,
-                action=action,
-                reason=reason,
-                actor=self._build_actor(actor),
-                updated_at=now,
-                started_at=existing.get("started_at"),
-                stopped_at=existing.get("stopped_at"),
-                exit_code=exit_code,
-                node_args=effective_node_args,
-                background=(
-                    background if background is not None else existing.get("background")
-                ),
-            )
-
-            match state:
-                case NodeState.RUNNING:
-                    existing_state = existing.get("state")
-                    is_existing_process_active = existing_state in {
-                        NodeState.RUNNING.value,
-                        NodeState.STOPPING.value,
-                    }
-                    entry.started_at = (
-                        existing.get("started_at")
-                        if (
-                            action != "start"
-                            and is_existing_process_active
-                            and existing.get("started_at")
-                        )
-                        else now
+            with self._database.transaction() as session:
+                session.merge(
+                    NodeProcessStateEntry(
+                        node_id=self._node_id,
+                        node_name=self._node_name,
+                        state=self.State.RUNNING.value,
+                        action="start",
+                        pid=pid,
+                        reason=reason,
+                        actor=self._build_actor(actor),
+                        updated_at=now,
+                        started_at=now,
+                        # `merge` replaces only the fields given, even as None
+                        stopped_at=None,
+                        exit_code=None,
+                        node_args=node_args,
+                        background=background,
                     )
-                    entry.stopped_at = None
-                    entry.exit_code = None
-                case NodeState.STOPPED:
-                    entry.stopped_at = now
-
-            self._get_state_table().update_or_insert_by_id(
-                self._node_id, entry.to_dict()
-            )
-            self._get_history_table().insert(entry.to_dict())
-            self._cleanup_process_state_history()
+                )
         except Exception as e:
             logger.warning(f"Could not persist node process state: {e}")
 
-    def _get_pid(self) -> Optional[int]:
-        """Get the PID of the currently running node process, if any."""
-        state = self._get_state_table().get_by_id(self._node_id)
-        if state and state.get("state") == NodeState.RUNNING.value:
-            return state.get("pid")
-        return None
+    def _set_stop_state(
+        self,
+        entry: NodeProcessStateEntry,
+        *,
+        state: State,
+        action: str,
+        reason: Optional[str],
+        actor: Optional[Dict[str, Any]] = None,
+        exit_code: Optional[int] = None,
+    ) -> None:
+        """Sets a stopping or stopped state on the saved `entry`.
 
-    # ------------------------------------------------------------------
-    # Public interface
-    # ------------------------------------------------------------------
+        Args:
+            entry: Saved process state, in an open transaction.
+            state: `STOPPING` or `STOPPED`.
+            action: The action that triggered the state change.
+            reason: Optional reason for the state change.
+            actor: Optional user/source metadata for process state attribution.
+            exit_code: Optional exit code of the process.
+        """
+        now = _utc_now()
+        entry.state = state.value
+        entry.action = action
+        entry.reason = reason
+        entry.actor = self._build_actor(actor)
+        entry.exit_code = exit_code
+        entry.updated_at = now
+        if state is self.State.STOPPED:
+            entry.stopped_at = now
+
+    def _record_stop(
+        self,
+        state: State,
+        reason: Optional[str],
+        actor: Optional[Dict[str, Any]] = None,
+        exit_code: Optional[int] = None,
+    ) -> None:
+        """Saves a state of `stop`; a database failure is logged, not raised.
+
+        Args:
+            state: `STOPPING` or `STOPPED`.
+            reason: Optional reason for the state change.
+            actor: Optional user/source metadata for process state attribution.
+            exit_code: Optional exit code of the process.
+        """
+        try:
+            with self._database.transaction() as session:
+                self._set_stop_state(
+                    session.get(NodeProcessStateEntry, self._node_id),
+                    state=state,
+                    action="stop",
+                    reason=reason,
+                    actor=actor,
+                    exit_code=exit_code,
+                )
+        except Exception as e:
+            logger.warning(f"Could not persist node process state: {e}")
 
     def start(
         self,
@@ -388,10 +358,10 @@ class NodeProcessManager:
         """
 
         status = self.get_status()
-        if status == NodeState.RUNNING and not force:
+        if status is self.State.RUNNING and not force:
             logger.warning("Node process is already running. Ignoring start request.")
             return
-        if status == NodeState.RUNNING:
+        if status is self.State.RUNNING:
             logger.warning(
                 "Forcing node startup while the database reports it as running. "
                 "The previous node process might not have closed properly; "
@@ -419,46 +389,22 @@ class NodeProcessManager:
             ],
         )
 
-        self._set_process_state(
+        self._record_start(
             pid=_process.pid,
-            state=NodeState.RUNNING,
-            action="start",
-            actor=actor,
-            reason=reason,
             node_args=node_args,
             background=background,
+            actor=actor,
+            reason=reason,
         )
         logger.info(f"Node '{self._node_id}' started (pid={_process.pid}).")
 
         if not background:
-            self._wait(_process, actor=actor)
-
-        return
-
-    def _wait(
-        self,
-        process: subprocess.Popen,
-        actor: Optional[Dict[str, Any]] = None,
-    ) -> Optional[int]:
-        """Wait until the managed node process exits."""
-
-        exit_code = process.wait()
-
-        # In case the process exits abruptly, meaning:
-        # 1- It was not killed from the GUI
-        # 2- It was not killed from the CLI (using Ctrl+C)
-        if self.get_status() != NodeState.STOPPED:
-            self._set_process_state(
-                pid=process.pid,
-                state=NodeState.STOPPED,
-                action="wait",
-                actor=actor,
-                reason="process_exited_abruptly",
-                exit_code=exit_code,
+            exit_code = _process.wait()
+            # Records the exit when it was not requested from the GUI or the CLI
+            self.get_status()
+            logger.info(
+                f"Node process pid={_process.pid} exited with code {exit_code}."
             )
-
-        logger.info(f"Node process pid={process.pid} exited with code {exit_code}.")
-        return exit_code
 
     def stop(
         self,
@@ -471,38 +417,23 @@ class NodeProcessManager:
             actor: Optional user/source metadata for process state attribution.
             reason: Optional reason for stopping the process, default is "stop_requested".
         """
-        # In case we try to start/restart an existing node process.
-        status = self.get_status()
-        if status == NodeState.STOPPING or status == NodeState.STOPPED:
-            logger.warning("Node process is already stopped. Ignoring stop request.")
+        process_state = self.get_process_state()
+        if process_state.state != self.State.RUNNING.value:
+            logger.warning("Node process is not running. Ignoring stop request.")
             return
 
-        pid = self._get_pid()
-        if not pid:
-            logger.warning("No running node process to stop.")
-            return
-
-        self._set_process_state(
-            pid=pid,
-            state=NodeState.STOPPING,
-            action="stop",
-            actor=actor,
-            reason=reason,
-        )
+        pid = process_state.pid
+        self._record_stop(self.State.STOPPING, reason=reason, actor=actor)
 
         try:
             _process = psutil.Process(pid)
         except psutil.NoSuchProcess:
+            # Exited since the state was read
             logger.warning(
                 f"Node process pid={pid} does not exist. Updating the database accurately."
             )
-            self._set_process_state(
-                pid=pid,
-                state=NodeState.STOPPED,
-                action="stop",
-                actor=actor,
-                reason="process_not_found",
-                exit_code=None,
+            self._record_stop(
+                self.State.STOPPED, reason="process_not_found", actor=actor
             )
             return
 
@@ -525,13 +456,8 @@ class NodeProcessManager:
                     "Potential process leak - manual intervention required."
                 )
 
-        self._set_process_state(
-            pid=pid,
-            state=NodeState.STOPPED,
-            action="stop",
-            actor=actor,
-            reason=reason,
-            exit_code=exit_code,
+        self._record_stop(
+            self.State.STOPPED, reason=reason, actor=actor, exit_code=exit_code
         )
         logger.info("Node process stopped.")
 
@@ -552,38 +478,27 @@ class NodeProcessManager:
             actor: Optional user/source metadata for process state attribution.
             reason: Optional reason for restarting the process, default is "restart_requested".
         """
-        effective_node_args = dict(DEFAULT_NODE_ARGS)
-        effective_background = False
-
-        if self._get_state_table() and self._node_id:
-            stored_state = self._get_state_table().get_by_id(self._node_id) or {}
-            stored_node_args = stored_state.get("node_args")
-            if isinstance(stored_node_args, dict):
-                effective_node_args.update(stored_node_args)
-            if isinstance(stored_state.get("background"), bool):
-                effective_background = stored_state["background"]
-
+        saved = self.get_process_state()
+        effective_node_args = {**DEFAULT_NODE_ARGS, **(saved.node_args or {})}
         if node_args:
             effective_node_args.update(
                 {key: value for key, value in node_args.items() if value is not None}
             )
         if effective_node_args["gpu_only"]:
             effective_node_args["gpu"] = True
-        if background is not None:
-            effective_background = background
+        if background is None:
+            background = bool(saved.background)
 
         self.stop(actor=actor, reason=reason)
         self.start(
             node_args=effective_node_args,
-            background=effective_background,
+            background=background,
             actor=actor,
             reason=reason,
         )
 
-    def _is_process_active(self, pid: Optional[int]) -> bool:
+    def _is_process_active(self, pid: int) -> bool:
         """Check if a process with the given PID is active and running."""
-        if not pid:
-            return False
         try:
             process = psutil.Process(pid)
             if process.status() == psutil.STATUS_ZOMBIE:
@@ -592,77 +507,46 @@ class NodeProcessManager:
         except psutil.NoSuchProcess:
             return False
 
-    def get_status(self) -> NodeState:
-        """Get the current status of the node subprocess."""
-        state = self._get_state_table().get_by_id(self._node_id)
-        if state is None:
-            return NodeState.UNKNOWN
-
-        pid = state.get("pid")
-        db_status = NodeState(state.get("state", NodeState.UNKNOWN))
-
-        if self._is_process_active(pid) and db_status != NodeState.RUNNING:
-            logger.warning(
-                f"Node process status mismatch for pid={pid}: database status is '{db_status}', but process is actually RUNNING. Updating database."
-            )
-            self._set_process_state(
-                pid=pid,
-                state=NodeState.RUNNING,
-                action="status_check",
-                actor=None,
-                reason="status_mismatch_detected",
-            )
-        if not self._is_process_active(pid) and db_status == NodeState.RUNNING:
-            logger.warning(
-                f"Node process status mismatch for pid={pid}: database status is '{db_status}', but process does not exist. Updating database to STOPPED."
-            )
-            self._set_process_state(
-                pid=pid,
-                state=NodeState.STOPPED,
-                action="status_check",
-                actor=None,
-                reason="status_mismatch_detected",
-                exit_code=None,
-            )
-
-        final_state = self._get_state_table().get_by_id(self._node_id)
-        final_db_status = NodeState(final_state.get("state", NodeState.UNKNOWN))
-        return final_db_status
+    def get_status(self) -> State:
+        """Get the current status of the node subprocess, as `get_process_state` checks it."""
+        return self.State(self.get_process_state().state)
 
     def get_process_state(self) -> NodeProcessStateEntry:
-        """Get the current persisted node process state.
+        """Get the saved node process state, after checking it against the process.
+
+        A process saved as running that no longer exists - it crashed, was killed, or
+        the machine restarted - is saved as stopped.
 
         Returns:
-            Dictionary containing the latest persisted process-state metadata,
-            with `state` resolved through `get_status`.
+            The saved state, or a state `unknown` when the node was never started.
         """
-        state_entry = NodeProcessStateEntry(
-            pid=self._get_pid(),
-            state=self.get_status().value,
-            node_id=self._node_id,
-            node_name=self._node_name,
-            action=None,
-            reason=None,
-            actor=None,
-            updated_at=None,
-            started_at=None,
-            stopped_at=None,
-            exit_code=None,
-            node_args=None,
-            background=None,
-        )
+        with self._database.transaction() as session:
+            entry = session.get(NodeProcessStateEntry, self._node_id)
+            if entry is None:
+                return NodeProcessStateEntry(
+                    node_id=self._node_id,
+                    node_name=self._node_name,
+                    state=self.State.UNKNOWN.value,
+                    action=None,
+                    pid=None,
+                )
 
-        if not self._get_state_table() or not self._node_id:
-            raise FedbiomedError(
-                f"{ErrorNumbers.FB327.value}: Node process state table is not initialized or node_id is missing."
-            )
+            if entry.state == self.State.RUNNING.value and not self._is_process_active(
+                entry.pid
+            ):
+                logger.warning(
+                    f"Node process pid={entry.pid} is saved as running but does not "
+                    "exist. Updating database to STOPPED."
+                )
+                self._set_stop_state(
+                    entry,
+                    state=self.State.STOPPED,
+                    action="status_check",
+                    reason="status_mismatch_detected",
+                )
 
-        stored_state = self._get_state_table().get_by_id(self._node_id)
-        if not stored_state:
-            return state_entry
-
-        state_entry = state_entry.from_dict(dict(stored_state))
-        return state_entry
+            # A copy: the entry's attributes expire when the transaction ends
+            return NodeProcessStateEntry.from_dict(entry.to_dict())
 
 
 class NodeConnectionStateManager:
@@ -670,48 +554,20 @@ class NodeConnectionStateManager:
 
     The node process writes here as its connection state changes, so that another
     process - typically the GUI - reads the last known state without parsing logs.
-    Constructing one writes nothing, so a reader leaves the database untouched.
     """
 
+    # Tables this manager owns; the only ones it reads or writes
+    MODELS = (NodeConnectionStateEntry,)
+
     def __init__(self, config: NodeConfig) -> None:
-        """Initialize the NodeConnectionStateManager with the given configuration.
+        """Initialize with the node's database, creating the missing `MODELS` tables.
 
         Args:
             config: Node configuration object providing the node id and database.
         """
-        self._config = config
-        self._node_id: str | None = config.get("default", "id")
-
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------
-
-    def _get_state_table(self) -> NodeConnectionStateTable:
-        """Get the state table instance."""
-        return NodeConnectionStateTable(self._config.getpath("default", "db"))
-
-    def _get_history_table(self) -> NodeConnectionStateHistoryTable:
-        """Get the history table instance."""
-        return NodeConnectionStateHistoryTable(self._config.getpath("default", "db"))
-
-    def _cleanup_connection_state_history(self, days: int = 30) -> None:
-        """Remove connection-state history entries older than the given number of days.
-
-        Args:
-            days: Number of days to retain. Defaults to 30.
-        """
-        cutoff = _utc_isoformat(datetime.now(timezone.utc) - timedelta(days=days))
-
-        try:
-            self._get_history_table().delete_older_than(cutoff)
-        except Exception as e:
-            logger.warning(
-                f"Could not clean up old node connection history entries: {e}"
-            )
-
-    # ------------------------------------------------------------------
-    # Public API
-    # ------------------------------------------------------------------
+        self._node_id = config.get("default", "id")
+        self._database = get_database(config.getpath("default", "db"))
+        self._database.create_tables(self.MODELS)
 
     def set_state(
         self,
@@ -729,9 +585,9 @@ class NodeConnectionStateManager:
     ) -> None:
         """Persist the connection state the node just observed.
 
-        A state repeating itself appends no history and refreshes `updated_at` at
-        most every `refresh_interval`: an unreachable researcher is retried every couple
-        of seconds, and every write rewrites the whole database file.
+        Each change adds a row, and rows older than 30 days are removed. A state
+        repeating itself adds no row and refreshes `updated_at` at most every
+        `refresh_interval`: an unreachable researcher is retried every couple of seconds.
 
         Args:
             state: Status of the channel, as the transport reports it.
@@ -746,84 +602,81 @@ class NodeConnectionStateManager:
             refresh_interval: Minimum delay between two refreshes of `updated_at`
                 while the state repeats itself.
         """
-        if not self._node_id:
-            return
-
+        now = _utc_now()
         try:
-            now = _utc_now()
-            existing = self._get_state_table().get_by_id(self._node_id) or {}
+            with self._database.transaction() as session:
+                latest = session.scalars(
+                    select(NodeConnectionStateEntry)
+                    .order_by(NodeConnectionStateEntry.id.desc())
+                    .limit(1)
+                ).first()
 
-            if (
-                existing.get("state") == state.name.lower()
-                and existing.get("operation") == operation
-                and existing.get("reason") == reason
-            ):
-                # Same instant format throughout, so the strings compare as the
-                # instants do. A refresh interval keeps "last observed" meaningful
-                # while a researcher down for a day costs a few writes an hour, not
-                # one every retry.
-                stale_before = _utc_isoformat(
-                    datetime.now(timezone.utc) - refresh_interval
-                )
-                if existing.get("updated_at", "") < stale_before:
-                    self._get_state_table().update_by_id(
-                        self._node_id, {"updated_at": now}
+                if latest is not None and (
+                    latest.state,
+                    latest.operation,
+                    latest.reason,
+                ) == (state.name.lower(), operation, reason):
+                    # Same instant format throughout, so the strings compare as the
+                    # instants do. A refresh interval keeps "last observed" meaningful
+                    # while a researcher down for a day costs a few writes an hour, not
+                    # one every retry.
+                    if latest.updated_at < _utc_now(ago=refresh_interval):
+                        latest.updated_at = now
+                    return
+
+                last_error = latest.last_error if latest else None
+                last_error_at = latest.last_error_at if latest else None
+                if state is ClientStatus.FAILED:
+                    last_error, last_error_at = reason, now
+
+                session.add(
+                    NodeConnectionStateEntry(
+                        node_id=self._node_id,
+                        state=state.name.lower(),
+                        host=host,
+                        port=port,
+                        researcher_id=researcher_id,
+                        mtls=mtls,
+                        identity_verified=identity_verified,
+                        operation=operation,
+                        reason=reason,
+                        certificate=certificate,
+                        started_at=now,
+                        updated_at=now,
+                        last_error=last_error,
+                        last_error_at=last_error_at,
                     )
-                return
-
-            failed = state is ClientStatus.FAILED
-            entry = NodeConnectionStateEntry(
-                node_id=self._node_id,
-                state=state.name.lower(),
-                host=host,
-                port=port,
-                researcher_id=researcher_id,
-                mtls=mtls,
-                identity_verified=identity_verified,
-                operation=operation,
-                reason=reason,
-                certificate=certificate,
-                started_at=now,
-                updated_at=now,
-                last_error=reason if failed else existing.get("last_error"),
-                last_error_at=now if failed else existing.get("last_error_at"),
-            )
-
-            self._get_state_table().replace_by_id(self._node_id, entry.to_dict())
-            self._get_history_table().insert(entry.to_dict())
-            self._cleanup_connection_state_history()
+                )
+                session.execute(
+                    delete(NodeConnectionStateEntry).where(
+                        NodeConnectionStateEntry.updated_at
+                        < _utc_now(ago=timedelta(days=30))
+                    )
+                )
         except Exception as e:
             logger.warning(f"Could not persist node connection state: {e}")
 
     def get_connection_state(self) -> Optional[NodeConnectionStateEntry]:
         """Get the last known connection state, or None when none was recorded yet."""
-        if not self._node_id:
-            return None
+        history = self.get_connection_history(limit=1)
+        return history[0] if history else None
 
-        stored_state = self._get_state_table().get_by_id(self._node_id)
-        if not stored_state:
-            return None
-
-        return NodeConnectionStateEntry.from_dict(dict(stored_state))
-
-    def get_connection_history(
-        self, limit: int = 20
-    ) -> List[NodeConnectionStateHistoryEntry]:
+    def get_connection_history(self, limit: int = 20) -> List[NodeConnectionStateEntry]:
         """Get the latest connection state changes, newest first.
 
         Args:
             limit: Maximum number of entries to return.
         """
-        if not self._node_id:
-            return []
-
-        entries = self._get_history_table().get_all_by_value("node_id", self._node_id)
-
-        # Appended as they happen, so the tail holds the latest ones.
-        return [
-            NodeConnectionStateHistoryEntry.from_dict(dict(entry))
-            for entry in reversed(entries[-limit:])
-        ]
+        with self._database.transaction() as session:
+            entries = session.scalars(
+                select(NodeConnectionStateEntry)
+                .order_by(NodeConnectionStateEntry.id.desc())
+                .limit(limit)
+            ).all()
+            # Detached as loaded: the attributes of entries in the session expire
+            # when the transaction ends
+            session.expunge_all()
+        return entries
 
 
 if __name__ == "__main__":
