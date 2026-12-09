@@ -12,6 +12,7 @@ from fedbiomed.common.metrics import MetricTypes
 from fedbiomed.common.optimizers import Optimizer
 from fedbiomed.common.optimizers.declearn import ScaffoldServerModule
 from fedbiomed.common.serializer import Serializer
+from fedbiomed.node.node_pm import NodeConnectionStateManager, NodeProcessManager
 from fedbiomed.node.node_state_manager import NodeStateManager
 from fedbiomed.researcher.aggregators.fedavg import FedAverage
 from fedbiomed.researcher.aggregators.scaffold import Scaffold
@@ -74,8 +75,9 @@ def setup(federation):
 #############################################
 
 
-def test_01_mnist_pytorch_basic_experiment_run():
+def test_01_mnist_pytorch_basic_experiment_run(setup):
     """Tests running training mnist with basic configuration"""
+    node_1, _, _ = setup
     model_args = {}
     tags = ["#MNIST", "#dataset"]
     rounds = 1
@@ -99,6 +101,12 @@ def test_01_mnist_pytorch_basic_experiment_run():
     )
 
     exp.run()
+
+    # Checked before the researcher server stops, while the node is connected to it.
+    assert NodeProcessManager(node_1).get_status() is NodeProcessManager.State.RUNNING
+    connection = NodeConnectionStateManager(node_1).get_connection_state()
+    assert connection.state == "connected"
+    assert connection.researcher_id is not None
 
     clear_experiment_data(exp)
 
