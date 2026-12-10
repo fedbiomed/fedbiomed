@@ -65,6 +65,7 @@ class Round:
         aggregator_args: Dict[str, Any],
         node_args: Dict,
         tp_security_manager: TrainingPlanSecurityManager,
+        random_seed: int,
         round_number: int = 0,
         dlp_and_loading_block_metadata: Optional[Tuple[dict, List[dict]]] = None,
         aux_vars: Optional[Dict[str, AuxVar]] = None,
@@ -96,6 +97,7 @@ class Round:
                 - `gpu_only (bool)`: force use of a GPU device if any available, even if researcher
                     doesn't request for using a GPU.
             tp_security_manager: Training plan security manager instance.
+            random_seed: experiment random seed, from which the node derives its own seed.
             dlp_and_loading_block_metadata: Data loading plan to apply, or None if no DLP for this round.
             round_number: number of the iteration for this experiment
             aux_vars: Optional optimizer auxiliary variables.
@@ -134,6 +136,7 @@ class Round:
             "test_ratio": None,
         }
         self._round = round_number
+        self._random_seed = random_seed
         self._node_state_manager: NodeStateManager = NodeStateManager(
             self._dir, self._node_id, self._db
         )
@@ -321,6 +324,19 @@ class Round:
             logger.error(f"{error_message} Details: {repr(e)}")
             logger.debug(f"Training plan load error details: {traceback.format_exc()}")
             return self._send_round_reply(success=False, message=error_message)
+
+        # set random state before post_init, so that the model initialization is also covered
+        try:
+            self._set_random_state()
+        except Exception as e:
+            logger.error(f"Can't set random state. Details: {repr(e)}")
+            logger.debug(
+                f"Random state setting error details: {traceback.format_exc()}"
+            )
+            # don't send error details to researcher
+            return self._send_round_reply(
+                success=False, message="Can't set random state."
+            )
 
         try:
             self.training_plan.post_init(
@@ -813,6 +829,33 @@ class Round:
             )
         return None
 
+    def _set_random_state(self) -> None:
+        """Sets the random state of the node at the beginning of a `Round`.
+
+        Restores the random state saved at the end of the previous `Round`, if it was
+        produced with the same experiment random seed. Otherwise (first `Round` of this node,
+        new experiment random seed, or no random state saved), seeds the node with a seed
+        derived from the experiment random seed and the node ID.
+        """
+        random_state_entry = None
+        previous_state_id = self._node_state_manager.previous_state_id
+        if previous_state_id is not None:
+            state = self._node_state_manager.get(self.experiment_id, previous_state_id)
+            random_state_entry = state.get("random_state")
+
+        if (
+            random_state_entry is not None
+            and random_state_entry["random_seed"] == self._random_seed
+        ):
+            random_state = Serializer.load(random_state_entry["state_path"])
+            utils.set_random_state(random_state)
+            logger.debug(f"Random state restored from state {previous_state_id}")
+        else:
+            utils.seed_all(utils.derive_seed(self._random_seed, self._node_id))
+            logger.debug(
+                f"Random state seeded from experiment seed {self._random_seed}"
+            )
+
     def _load_round_state(self, state_id: str) -> None:
         """Loads state of previous `Round`, given a `state_id`.
 
@@ -884,6 +927,9 @@ class Round:
             - optimizer_type (str)
             - state_path (str)
         - persistent_model_weights:
+            - state_path (str)
+        - random_state:
+            - random_seed (int): experiment random seed the random state derives from
             - state_path (str)
 
         Returns:
@@ -963,6 +1009,20 @@ class Round:
                 "state_path": model_weights_path,
             }
             state["persistent_model_weights"] = model_weights_state_entry
+
+        # save random state, with the experiment random seed it derives from
+        random_state_path = (
+            self._node_state_manager.generate_folder_and_create_file_name(
+                self.experiment_id,
+                self._round,
+                NodeStateFileName.RANDOM_STATE,
+            )
+        )
+        Serializer.dump(utils.get_random_state(), path=random_state_path)
+        state["random_state"] = {
+            "random_seed": self._random_seed,
+            "state_path": random_state_path,
+        }
 
         # add here other object states (ie model state, ...)
 
