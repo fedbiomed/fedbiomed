@@ -85,6 +85,7 @@ class Experiment(TrainingPlanWorkflow):
         tensorboard: bool = False,
         retain_full_history: bool = True,
         reduce_disk_usage: bool = False,
+        random_seed: Optional[int] = None,
         **kwargs,
     ) -> None:
         """Constructor of the class.
@@ -124,6 +125,13 @@ class Experiment(TrainingPlanWorkflow):
                 remain in memory and are saved if a checkpoint is explicitly requested.
                 Defaults to False, preserving parameter files after each round.
 
+            random_seed: experiment random seed. It seeds the researcher's global random state
+                (hence the initialization of the model), and each node with its own seed derived from
+                the experiment seed and the node ID. Afterwards, all random states continue: on the
+                nodes, from one round to the next. If None, a seed is drawn from OS entropy.
+                Defaults to None. Please see
+                [`set_random_seed`][fedbiomed.researcher.federated_workflows.TrainingPlanWorkflow.set_random_seed]
+
             *args: Extra positional arguments from parent class
                 [`TrainingPlanWorkflow`][fedbiomed.researcher.federated_workflows.TrainingPlanWorkflow]
             **kwargs: Arguments of parent class
@@ -143,7 +151,7 @@ class Experiment(TrainingPlanWorkflow):
         self._fed_preproc: Optional[FedCombatPreproc] = None
 
         # initialize object
-        super().__init__(*args, **kwargs)
+        super().__init__(*args, random_seed=random_seed, **kwargs)
 
         # set self._aggregator : type Aggregator
         self.set_aggregator(aggregator)
