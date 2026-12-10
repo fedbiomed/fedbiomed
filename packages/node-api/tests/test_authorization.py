@@ -25,18 +25,23 @@ ADMIN_ENDPOINTS = [
 
 
 @pytest.mark.parametrize("method,path", ADMIN_ENDPOINTS)
-def test_admin_endpoint_rejects_unauthenticated_and_regular_user(
-    client, user_headers, method, path
+@pytest.mark.parametrize("authenticated,status", [(False, 401), (True, 403)])
+def test_admin_endpoint_requires_admin(
+    client, user_headers, method, path, authenticated, status
 ):
-    assert client.open(path, method=method, json={}).status_code == 401
-    assert (
-        client.open(path, method=method, json={}, headers=user_headers).status_code
-        == 403
+    response = client.open(
+        path, method=method, json={}, headers=user_headers if authenticated else {}
     )
+    assert response.status_code == status
+    assert response.json["success"] is False
 
 
-def test_admin_allowed(client, admin_headers):
-    assert client.get("/api/admin/users/list", headers=admin_headers).status_code == 200
+def test_admin_allowed(client, admin_headers, admin_user):
+    response = client.get("/api/admin/users/list", headers=admin_headers)
+    assert response.status_code == 200
+    assert [user["user_id"] for user in response.json["result"]] == [
+        admin_user["user_id"]
+    ]
 
 
 def test_demoted_admin_cannot_reuse_old_token(client, users, admin_user, admin_headers):
@@ -55,21 +60,10 @@ def test_deleted_admin_cannot_reuse_token(client, users, admin_user, admin_heade
     )
 
 
-def test_foreign_node_token_rejected(app, client, tmp_path, monkeypatch):
-    from fedbiomed.common.constants import NODE_DATA_FOLDER
-    from fedbiomed.node.config import node_component
-    from fedbiomed_node_api.application import create_app
-    from flask_jwt_extended import create_access_token
-
-    root = tmp_path / "other-node"
-    node_component.initiate(str(root))
-    monkeypatch.setenv("DATA_PATH", str(root / NODE_DATA_FOLDER))
-    # Match the signing key so the assertion exercises node-specific issuer validation.
-    other = create_app(root, {"TESTING": True, "SECRET_KEY": app.config["SECRET_KEY"]})
-    assert other.config["ID"] != app.config["ID"]
-    with other.app_context():
-        token = create_access_token(identity="foreign-user")
+def test_foreign_node_token_rejected(client, app_factory, headers_for, normal_user):
+    other = app_factory("other_node")
     response = client.get(
-        "/api/config/node-id", headers={"Authorization": f"Bearer {token}"}
+        "/api/config/node-id", headers=headers_for(normal_user, target_app=other)
     )
     assert response.status_code == 401
+    assert response.json["success"] is False

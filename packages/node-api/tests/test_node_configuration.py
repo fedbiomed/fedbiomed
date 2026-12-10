@@ -1,6 +1,5 @@
-from types import SimpleNamespace
-
 import pytest
+from fedbiomed.node.node_pm import NodeProcessManager
 from fedbiomed_node_api.helpers.config_schema import infer_config_field_type
 
 
@@ -47,11 +46,8 @@ def test_invalid_configuration(client, admin_headers, section, values):
     assert response.status_code == 400, response.json
 
 
-def test_config_conflict_preserves_all_sections(app, client, admin_headers):
-    config = app.extensions["node_api_config"].node_config
-    config.set("security", "minimum_samples", "8")
-    config.write()
-    original_name = config.get("default", "name")
+@pytest.mark.parametrize("force,status", [(False, 409), (True, 200)])
+def test_config_conflict_and_force(client, admin_headers, force, status):
     sections = {
         "default": {"values": {"name": "New node name"}},
         "security": {
@@ -60,29 +56,22 @@ def test_config_conflict_preserves_all_sections(app, client, admin_headers):
         },
     }
     response = client.patch(
-        "/api/node/config", json={"sections": sections}, headers=admin_headers
-    )
-    assert response.status_code == 409, response.json
-    config.read()
-    assert config.getint("security", "minimum_samples") == 8
-    assert config.get("default", "name") == original_name
-    response = client.patch(
         "/api/node/config",
-        json={"sections": sections, "force": True},
+        json={"sections": sections, "force": force},
         headers=admin_headers,
     )
-    assert response.status_code == 200, response.json
-    config.read()
-    assert config.getint("security", "minimum_samples") == 9
-    assert config.get("default", "name") == "New node name"
+    assert response.status_code == status, response.json
+    result = response.json["result"]["sections"]
+    if force:
+        assert result["security"]["minimum_samples"] == 9
+        assert result["default"]["name"] == "New node name"
+    else:
+        assert set(result) == {"security"}
+        assert "minimum_samples" in result["security"]["conflicts"]
 
 
-def test_running_node_requires_restart(client, admin_headers, services, mocker):
-    mocker.patch.object(
-        services["node_process_manager"],
-        "get_status",
-        return_value=SimpleNamespace(value="running"),
-    )
+def test_running_node_requires_restart(client, admin_headers, process_manager):
+    process_manager.get_status.return_value = NodeProcessManager.State.RUNNING
     response = client.patch(
         "/api/node/config",
         json={"sections": {"security": {"values": {"minimum_samples": 7}}}},

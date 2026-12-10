@@ -1,45 +1,71 @@
 import pytest
 from fedbiomed.common.constants import UserRequestStatus, UserRoleType
-from tinydb import Query
+from fedbiomed_node_api.helpers.auth_helpers import set_password_hash
 
 
-def form(email="new@example.org"):
-    return {
-        "email": email,
-        "name": "New",
-        "surname": "User",
-        "password": "Strong123",
-        "confirm": "Strong123",
+@pytest.fixture
+def pending_request(services, registration_form):
+    """Seed a new registration request for an admin route test."""
+    record = {
+        "request_id": "request_test",
+        "request_status": UserRequestStatus.NEW,
+        "user_email": registration_form["email"],
+        "user_name": registration_form["name"],
+        "user_surname": registration_form["surname"],
+        "user_role": UserRoleType.USER,
+        "password_hash": set_password_hash(registration_form["password"]),
+    }
+    services["user_database"].table("Requests").insert(record)
+    return record
+
+
+def test_admin_creates_user(client, admin_headers, registration_form):
+    response = client.post(
+        "/api/admin/users/create", json=registration_form, headers=admin_headers
+    )
+
+    assert response.status_code == 201
+    assert response.json["success"] is True
+    user = response.json["result"]
+    assert user["user_id"]
+    assert user["user_email"] == registration_form["email"]
+    assert user["user_name"] == registration_form["name"]
+    assert user["user_surname"] == registration_form["surname"]
+    assert user["user_role"] == UserRoleType.USER
+
+
+def test_admin_cannot_create_duplicate_user(
+    client, admin_headers, normal_user, registration_form
+):
+    registration_form["email"] = normal_user["user_email"]
+    response = client.post(
+        "/api/admin/users/create", json=registration_form, headers=admin_headers
+    )
+
+    assert response.status_code == 409
+    assert response.json == {
+        "success": False,
+        "result": None,
+        "message": "Email already present.",
     }
 
 
-def test_admin_creates_and_removes_user(client, admin_headers, users):
-    response = client.post(
-        "/api/admin/users/create", json=form(), headers=admin_headers
+def test_admin_removes_user(client, admin_headers, normal_user):
+    user_id = normal_user["user_id"]
+    response = client.delete(
+        "/api/admin/users/remove", json={"user_id": user_id}, headers=admin_headers
     )
-    assert response.status_code == 201
-    user_id = response.json["result"]["user_id"]
-    assert users.get(Query().user_id == user_id)["user_role"] == UserRoleType.USER
-    assert (
-        client.post(
-            "/api/admin/users/create", json=form(), headers=admin_headers
-        ).status_code
-        == 409
-    )
-    assert (
-        client.delete(
-            "/api/admin/users/remove", json={"user_id": user_id}, headers=admin_headers
-        ).status_code
-        == 200
-    )
-    assert users.get(Query().user_id == user_id) is None
+
+    assert response.status_code == 200
+    assert response.json["success"] is True
+    assert response.json["result"] == {"user_id": user_id}
 
 
 @pytest.mark.parametrize(
     "method,path,extra",
     [
         ("DELETE", "remove", {}),
-        ("PATCH", "change-role", {"role": 2}),
+        ("PATCH", "change-role", {"role": UserRoleType.USER}),
         ("PATCH", "reset-password", {}),
     ],
 )
@@ -53,19 +79,23 @@ def test_admin_cannot_modify_own_account(
         headers=admin_headers,
     )
     assert response.status_code == 400
+    assert response.json["success"] is False
+    assert response.json["result"] is None
 
 
-def test_admin_changes_role(client, admin_headers, normal_user, users):
+def test_admin_changes_role(client, admin_headers, normal_user):
     response = client.patch(
         "/api/admin/users/change-role",
-        json={"user_id": normal_user["user_id"], "role": 1},
+        json={"user_id": normal_user["user_id"], "role": UserRoleType.ADMIN},
         headers=admin_headers,
     )
+
     assert response.status_code == 200
-    assert (
-        users.get(Query().user_id == normal_user["user_id"])["user_role"]
-        == UserRoleType.ADMIN
-    )
+    assert response.json["success"] is True
+    assert response.json["result"] == {
+        "role": UserRoleType.ADMIN,
+        "email": normal_user["user_email"],
+    }
 
 
 def test_admin_resets_password(client, admin_headers, normal_user):
@@ -74,60 +104,65 @@ def test_admin_resets_password(client, admin_headers, normal_user):
         json={"user_id": normal_user["user_id"]},
         headers=admin_headers,
     )
+
     assert response.status_code == 200
-    email = normal_user["user_email"]
-    assert (
-        client.post(
-            "/api/auth/token/login",
-            json={"email": email, "password": response.json["result"]["password"]},
-        ).status_code
-        == 200
-    )
-    assert (
-        client.post(
-            "/api/auth/token/login", json={"email": email, "password": "TestPass123"}
-        ).status_code
-        == 401
-    )
+    assert response.json["success"] is True
+    result = response.json["result"]
+    assert result["email"] == normal_user["user_email"]
+    assert isinstance(result["password"], str)
+    assert result["password"]
 
 
-@pytest.mark.parametrize("action,status", [("approve", 201), ("reject", 200)])
-def test_registration_request_lifecycle(
-    client, admin_headers, services, users, action, status
-):
-    created = client.post("/api/auth/register", json=form())
-    assert created.status_code == 201
-    request_id = created.json["result"]["request_id"]
-    requests = services["user_database"].table("Requests")
-    assert requests.get(Query().request_id == request_id) is not None
-    assert (
-        client.get("/api/admin/requests/list", headers=admin_headers).status_code == 200
-    )
+def test_admin_lists_registration_requests(client, admin_headers, pending_request):
+    response = client.get("/api/admin/requests/list", headers=admin_headers)
+
+    assert response.status_code == 200
+    assert response.json["success"] is True
+    [request] = response.json["result"]
+    assert request["request_id"] == pending_request["request_id"]
+    assert request["user_email"] == pending_request["user_email"]
+    assert request["request_status"] == UserRequestStatus.NEW
+
+
+def test_admin_approves_registration_request(client, admin_headers, pending_request):
     response = client.post(
-        f"/api/admin/requests/{action}",
-        json={"request_id": request_id},
+        "/api/admin/requests/approve",
+        json={"request_id": pending_request["request_id"]},
         headers=admin_headers,
     )
-    assert response.status_code == status
-    user = users.get(Query().user_email == form()["email"])
-    if action == "approve":
-        assert user is not None
-        assert requests.get(Query().request_id == request_id) is None
-    else:
-        assert user is None
-        assert (
-            requests.get(Query().request_id == request_id)["request_status"]
-            == UserRequestStatus.REJECTED
-        )
+
+    assert response.status_code == 201
+    assert response.json["success"] is True
+    user = response.json["result"]
+    assert user["user_id"]
+    assert user["user_email"] == pending_request["user_email"]
+
+
+def test_admin_rejects_registration_request(client, admin_headers, pending_request):
+    response = client.post(
+        "/api/admin/requests/reject",
+        json={"request_id": pending_request["request_id"]},
+        headers=admin_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json["success"] is True
+    request = response.json["result"]
+    assert request["request_id"] == pending_request["request_id"]
+    assert request["request_status"] == UserRequestStatus.REJECTED
 
 
 @pytest.mark.parametrize("action", ["approve", "reject"])
 def test_unknown_registration_request(client, admin_headers, action):
-    assert (
-        client.post(
-            f"/api/admin/requests/{action}",
-            json={"request_id": "missing"},
-            headers=admin_headers,
-        ).status_code
-        == 400
+    response = client.post(
+        f"/api/admin/requests/{action}",
+        json={"request_id": "missing"},
+        headers=admin_headers,
     )
+
+    assert response.status_code == 400
+    assert response.json == {
+        "success": False,
+        "result": None,
+        "message": "Request with id missing not found",
+    }

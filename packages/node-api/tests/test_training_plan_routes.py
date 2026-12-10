@@ -3,10 +3,8 @@ from fedbiomed.common.exceptions import FedbiomedTrainingPlanSecurityManagerErro
 
 
 @pytest.fixture
-def manager(services, mocker):
-    manager = mocker.Mock()
-    services["training_plan_manager"] = manager
-    return manager
+def manager(services):
+    return services["training_plan_manager"]
 
 
 def test_list_training_plans(client, user_headers, manager):
@@ -25,21 +23,40 @@ def test_list_training_plans(client, user_headers, manager):
 
 
 @pytest.mark.parametrize(
-    "action,method,args,kwargs",
+    "action,method,args,kwargs,message",
     [
-        ("approve", "approve_training_plan", ("tp_test", "note"), {}),
-        ("reject", "reject_training_plan", ("tp_test",), {"extra_notes": "note"}),
-        ("delete", "delete_training_plan", ("tp_test",), {}),
+        (
+            "approve",
+            "approve_training_plan",
+            ("tp_test", "note"),
+            {},
+            "training_plan tp_test has been approved",
+        ),
+        (
+            "reject",
+            "reject_training_plan",
+            ("tp_test",),
+            {"extra_notes": "note"},
+            "Training plan tp_test has been rejected",
+        ),
+        (
+            "delete",
+            "delete_training_plan",
+            ("tp_test",),
+            {},
+            "training_plan tp_test has been deleted",
+        ),
     ],
 )
 def test_training_plan_mutations(
-    client, user_headers, manager, action, method, args, kwargs
+    client, user_headers, manager, action, method, args, kwargs, message
 ):
     body = {"training_plan_id": "tp_test", "notes": "note"}
     response = client.post(
         f"/api/training-plan/{action}", json=body, headers=user_headers
     )
     assert response.status_code == 200
+    assert response.json == {"success": True, "result": None, "message": message}
     getattr(manager, method).assert_called_once_with(*args, **kwargs)
 
 
@@ -54,24 +71,18 @@ def test_training_plan_missing_id(client, user_headers, manager, action):
     assert not manager.mock_calls
 
 
-def test_training_plan_preview(client, user_headers, manager):
-    manager.get_training_plan_by_id.return_value = {
-        "training_plan_id": "tp_test",
-        "name": "test",
-    }
-    body = {"training_plan_id": "tp_test"}
+@pytest.mark.parametrize("found,status", [(True, 200), (False, 400)])
+def test_training_plan_preview(client, user_headers, manager, found, status):
+    manager.get_training_plan_by_id.return_value = (
+        {"training_plan_id": "tp_test", "name": "test"} if found else None
+    )
     response = client.post(
-        "/api/training-plan/preview", json=body, headers=user_headers
+        "/api/training-plan/preview",
+        json={"training_plan_id": "tp_test"},
+        headers=user_headers,
     )
-    assert response.status_code == 200
+    assert response.status_code == status
     assert response.json["result"] == manager.get_training_plan_by_id.return_value
-    manager.get_training_plan_by_id.return_value = None
-    assert (
-        client.post(
-            "/api/training-plan/preview", json=body, headers=user_headers
-        ).status_code
-        == 400
-    )
 
 
 def test_training_plan_error(client, user_headers, manager):
