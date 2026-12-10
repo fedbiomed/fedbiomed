@@ -614,6 +614,26 @@ def test_training_plan_action_warns_when_no_plan_applies(mocker, action, warning
     manager.delete_training_plan.assert_not_called()
 
 
+@pytest.mark.parametrize("id", [None, "tp-default"], ids=["interactive", "by_id"])
+def test_delete_training_plan_offers_every_type(mocker, monkeypatch, id):
+    """A plan of any type, including a leftover `default` one, can be deleted."""
+    mocker.patch("fedbiomed.node.cli_utils._training_plan_management.logger")
+    monkeypatch.setattr("builtins.input", lambda _prompt="": "1")
+    manager = MagicMock()
+    manager.list_training_plans.return_value = [
+        {
+            "name": "pytorch-mnist.txt",
+            "training_plan_id": "tp-default",
+            "training_plan_type": "default",
+            "training_plan_status": "Approved",
+        }
+    ]
+
+    delete_training_plan(manager, id=id)
+
+    manager.delete_training_plan.assert_called_once_with("tp-default")
+
+
 @pytest.fixture
 def cli_database(mocker, monkeypatch, tmp_path):
     """CLI dataset utilities on a mocked manager, with their prompts mocked.

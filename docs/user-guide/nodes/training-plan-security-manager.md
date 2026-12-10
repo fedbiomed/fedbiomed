@@ -163,8 +163,8 @@ Select: 1
 
 Training Plan status on the node can later be changed again using the same `training-plan approve` and `training-plan reject` commands.
 
-When a node doesn't want to keep track of a registered training plan anymore, it can delete it from the database.
-The command does not delete the file containing the modtraining planel, only the database entry for the training plan.
+When a node doesn't want to keep track of a training plan anymore, it can delete it from the database.
+The command does not delete the file containing the training plan, only the database entry for the training plan.
 
 ```shell
 $ fedbiomed node --path ./my-node training-plan delete
@@ -193,10 +193,6 @@ $ fedbiomed node --path ./my-node training-plan register
 After selecting the training plan file, the training plan manager computes a hash for the training plan file and saves it into the persistent database.
 
 The training plan type is `registered`, and status is `Approved` for the training plans that are saved through Fed-BioMed CLI.
-
-Each time that the node is started, training plan manager checks whether the training plan file still exists on the file system. If it is deleted,
-training plan manager also deletes it from the database. Therefore, please make sure that the training plan file always exists in the path where
-it is stored.
 
 As for requested training plans, registered training plans can later be viewed (`training-plan viw`), changed status (`training-plan approve` or `training-plan reject`) or removed (`training-plan delete`).
 

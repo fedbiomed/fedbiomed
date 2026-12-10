@@ -99,9 +99,7 @@ const SingleTrainingPlanActions = (props) => {
                         <Button type={"positive"} onClick={onApprove}>Change to Approve</Button>
                     </React.Fragment>
                 ) : null}
-                <Button type={"negative"}
-                        disable={single_training_plan.training_plan_type === "default" ? true : false}
-                        onClick={onDelete}>
+                <Button type={"negative"} onClick={onDelete}>
                     Delete
                 </Button>
             </ButtonsWrapper>
