@@ -69,12 +69,6 @@ training_plan_approval = False
 ```
 As you can see, by default, training plan control (`training_plan_approval`) is disabled. For enabling or disabling this feature, you can change its value to `True` or `False`. Any values different from `True` or `False` will be counted as `False`. The node should be restarted to apply changes after updating the config file.
 
-### Upgrading existing approvals
-
-Stop the node, its GUI and any other database writers, then back up the node database before upgrading. On the first use of the training-plan manager, existing automatic `default` records become ordinary `requested` records. Approved or pending defaults require a new explicit review; existing rejections remain rejected. Stored source, identifiers, notes and dates are retained, and the migration is idempotent.
-
-Hashes made with older algorithms are converted to SHA256 only after verifying the stored source against its recorded legacy digest. Explicit approvals and rejections for other plans are preserved. The migration validates all records before updating the table in one write; this is not a crash-safe transaction. If source is missing or does not match, an algorithm is unknown, or two records become the same code hash, the manager stops without applying the migration. Reconcile those records using a database backup and the previous release before retrying; do not infer approval for unverifiable source.
-
 The retired `hashing_algorithm` and `allow_default_training_plans` settings are removed from the loaded configuration. The old default-plan environment variable has no effect. The independent `training_plan_approval` switch keeps its configured value, including its default `False`.
 
 ### Using Fed-BioMed CLI

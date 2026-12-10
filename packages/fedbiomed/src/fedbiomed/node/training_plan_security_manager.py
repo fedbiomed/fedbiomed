@@ -30,19 +30,6 @@ from fedbiomed.common.message import (
     TrainingPlanStatusRequest,
 )
 
-# These factories are used only to verify and migrate hashes written by older nodes.
-# Historical BLAKE2B records were produced with blake2s, despite their label.
-_LEGACY_HASH_FUNCTIONS = {
-    "SHA256": hashlib.sha256,
-    "SHA384": hashlib.sha384,
-    "SHA512": hashlib.sha512,
-    "SHA3_256": hashlib.sha3_256,
-    "SHA3_384": hashlib.sha3_384,
-    "SHA3_512": hashlib.sha3_512,
-    "BLAKE2B": hashlib.blake2s,
-    "BLAKE2S": hashlib.blake2s,
-}
-
 
 class TrainingPlanSecurityManager:
     """Manages training plan approval for a node."""
@@ -83,91 +70,6 @@ class TrainingPlanSecurityManager:
 
         self._hashing = HashingAlgorithms.SHA256.value
         self._tags_to_remove = ["hash", "date_modified", "date_created"]
-        try:
-            self._migrate_training_plans()
-        except Exception:
-            self._tinydb.close()
-            raise
-
-    def _migrate_training_plans(self) -> None:
-        """Upgrade stored plans without extending any existing approval.
-
-        Former automatic defaults become researcher requests requiring review.
-        Explicit administrator decisions survive a hash upgrade only when the
-        stored source still matches the previously approved digest. Validate
-        every proposed change before writing the table once.
-        """
-        try:
-            records = self._db.all()
-            changes = []
-            digests = {}
-            identifiers = set()
-            defaults = 0
-            for record in records:
-                identifier = record["training_plan_id"]
-                if not isinstance(identifier, str) or identifier in identifiers:
-                    raise ValueError("missing or duplicate training plan identifier")
-                identifiers.add(identifier)
-                algorithm = record["algorithm"]
-                digest = record["hash"]
-                fields = {}
-                was_default = record.get("training_plan_type") == "default"
-                if algorithm != self._hashing or was_default:
-                    source = record["training_plan"]
-                    new_digest, _, _ = self._create_hash(source, from_string=True)
-                    factory = _LEGACY_HASH_FUNCTIONS.get(algorithm)
-                    if factory is None:
-                        raise ValueError("unknown legacy hashing algorithm")
-                    canonical = minify(
-                        source,
-                        remove_annotations=False,
-                        combine_imports=False,
-                        remove_pass=False,
-                        hoist_literals=False,
-                        remove_object_base=True,
-                        rename_locals=False,
-                    )
-                    if factory(canonical.encode("utf-8")).hexdigest() != digest:
-                        raise ValueError(
-                            "stored source does not match its legacy digest"
-                        )
-                    digest = new_digest
-                    if algorithm != self._hashing:
-                        fields.update(hash=digest, algorithm=self._hashing)
-                if not isinstance(digest, str) or not digest:
-                    raise ValueError("missing training plan digest")
-                if digest in digests:
-                    raise ValueError(
-                        "duplicate training plan code requires administrator reconciliation"
-                    )
-                digests[digest] = identifier
-                if was_default:
-                    fields["training_plan_type"] = TrainingPlanStatus.REQUESTED.value
-                    if (
-                        record.get("training_plan_status")
-                        != TrainingPlanApprovalStatus.REJECTED.value
-                    ):
-                        fields["training_plan_status"] = (
-                            TrainingPlanApprovalStatus.PENDING.value
-                        )
-                    defaults += 1
-                if fields:
-                    changes.append(
-                        (fields, self._database.training_plan_id == identifier)
-                    )
-            if changes:
-                self._db.update_multiple(changes)
-            if defaults:
-                logger.warning(
-                    "%d formerly automatic training plans now require explicit administrator review; "
-                    "existing rejections are retained.",
-                    defaults,
-                )
-        except Exception as err:
-            raise FedbiomedTrainingPlanSecurityManagerError(
-                f"{ErrorNumbers.FB606.value}: cannot migrate training plan approvals: {err}. "
-                "Back up the node database and reconcile the stored plans before restarting."
-            ) from err
 
     def _create_hash(self, source: str, from_string: bool = False):
         """Creates hash with given training plan
