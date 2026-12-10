@@ -614,24 +614,25 @@ def test_training_plan_action_warns_when_no_plan_applies(mocker, action, warning
     manager.delete_training_plan.assert_not_called()
 
 
-@pytest.mark.parametrize("id", [None, "tp-default"], ids=["interactive", "by_id"])
-def test_delete_training_plan_offers_every_type(mocker, monkeypatch, id):
-    """A plan of any type, including a leftover `default` one, can be deleted."""
+@pytest.mark.parametrize("id", [None, "tp-2"], ids=["interactive", "by_id"])
+def test_delete_training_plan_deletes_the_chosen_plan(mocker, monkeypatch, id):
+    """Every plan the manager lists can be chosen, from the menu or by its ID."""
     mocker.patch("fedbiomed.node.cli_utils._training_plan_management.logger")
-    monkeypatch.setattr("builtins.input", lambda _prompt="": "1")
+    monkeypatch.setattr("builtins.input", lambda _prompt="": "2")
     manager = MagicMock()
     manager.list_training_plans.return_value = [
         {
-            "name": "pytorch-mnist.txt",
-            "training_plan_id": "tp-default",
-            "training_plan_type": "default",
+            "name": f"plan-{i}",
+            "training_plan_id": f"tp-{i}",
+            "training_plan_type": plan_type,
             "training_plan_status": "Approved",
         }
+        for i, plan_type in enumerate(["registered", "requested"], 1)
     ]
 
     delete_training_plan(manager, id=id)
 
-    manager.delete_training_plan.assert_called_once_with("tp-default")
+    manager.delete_training_plan.assert_called_once_with("tp-2")
 
 
 @pytest.fixture

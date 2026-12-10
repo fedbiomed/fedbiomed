@@ -16,7 +16,6 @@ from tinydb import Query, TinyDB
 
 from fedbiomed.common.constants import (
     ErrorNumbers,
-    HashingAlgorithms,
     TrainingPlanApprovalStatus,
     TrainingPlanStatus,
 )
@@ -34,12 +33,13 @@ from fedbiomed.common.message import (
 class TrainingPlanSecurityManager:
     """Manages training plan approval for a node."""
 
+    _HASHING_ALGORITHM = "SHA256"
+
     def __init__(
         self,
         db: str,
         node_id: str,
         node_name: str,
-        hashing: str = HashingAlgorithms.SHA256.value,
         tp_approval: bool = False,
     ) -> None:
         """Class constructor for TrainingPlanSecurityManager.
@@ -50,7 +50,6 @@ class TrainingPlanSecurityManager:
         Args:
             db: Path to database file.
             node_id: ID of the active node.
-            hashing: Compatibility argument. Only SHA256 is supported.
             tp_approval: True if training plan approval is requested
         """
 
@@ -58,17 +57,12 @@ class TrainingPlanSecurityManager:
         self._node_name = node_name
 
         self._tp_approval = tp_approval
-        if hashing != HashingAlgorithms.SHA256.value:
-            raise FedbiomedTrainingPlanSecurityManagerError(
-                f"{ErrorNumbers.FB606.value}: training plans use SHA256 hashing"
-            )
         self._tinydb = TinyDB(db)
         self._tinydb.table_class = DBTable
         # dont use DB read cache for coherence when updating from multiple sources (eg: GUI and CLI)
         self._db = self._tinydb.table(name="TrainingPlans", cache_size=0)
         self._database = Query()
 
-        self._hashing = HashingAlgorithms.SHA256.value
         self._tags_to_remove = ["hash", "date_modified", "date_created"]
 
     def _create_hash(self, source: str, from_string: bool = False):
@@ -82,8 +76,6 @@ class TrainingPlanSecurityManager:
             FedbiomedTrainingPlanSecurityManagerError: file cannot be open
             FedbiomedTrainingPlanSecurityManagerError: file cannot be minified
         """
-
-        hash_algo = self._hashing
 
         if not isinstance(source, str):
             raise FedbiomedTrainingPlanSecurityManagerError(
@@ -134,13 +126,12 @@ class TrainingPlanSecurityManager:
         # Create hash from training plan minified training plan content and encoded as `utf-8`
         hashing.update(mini_content.encode("utf-8"))
 
-        return hashing.hexdigest(), hash_algo, source
+        return hashing.hexdigest(), self._HASHING_ALGORITHM, source
 
     def _check_training_plan_not_existing(
         self,
         name: Union[str, None] = None,
         hash_: Union[str, None] = None,
-        algorithm: Union[str, None] = None,
     ) -> None:
         """Check no training plan exists in database that matches specified criteria.
 
@@ -148,20 +139,13 @@ class TrainingPlanSecurityManager:
         exists in database matching this criterion. Raise an exception if such
         entry exists.
 
-        Hash and algorithm are checked together: if they both have non-None values,
-        it is checked whether database contains an entry that both matches
-        hash and algorithm.
-
         The current implementation of training plan database is based on the fact that:
         - training plan name is unique and
-        - training plan path is unique and
-        - pair of training plan hash plus hash algorithm is unique
+        - training plan hash is unique
 
         Args:
             name: Training plan name
-            path: Training plan file path
             hash_: Training plan hash
-            algorithm: Hashing algorithm
 
         Raises:
             FedbiomedTrainingPlanSecurityManagerError: at least one training plan exists in DB matching a criterion
@@ -176,18 +160,8 @@ class TrainingPlanSecurityManager:
                     f"same name: '{name}' Please use different name"
                 )
 
-        if hash_ is not None or algorithm is not None:
-            if algorithm is None:
-                training_plans_hash_get = self._db.get(self._database.hash == hash_)
-            elif hash_ is None:
-                training_plans_hash_get = self._db.get(
-                    self._database.algorithm == algorithm
-                )
-            else:
-                training_plans_hash_get = self._db.get(
-                    (self._database.hash == hash_)
-                    & (self._database.algorithm == algorithm)
-                )
+        if hash_ is not None:
+            training_plans_hash_get = self._db.get(self._database.hash == hash_)
 
             if training_plans_hash_get:
                 raise FedbiomedTrainingPlanSecurityManagerError(
@@ -238,7 +212,7 @@ class TrainingPlanSecurityManager:
         training_plan_hash, algorithm, source = self._create_hash(path)
 
         # Verify no such training plan is already registered
-        self._check_training_plan_not_existing(name, training_plan_hash, None)
+        self._check_training_plan_not_existing(name, training_plan_hash)
 
         # Training plan file creation date
         ctime = datetime.fromtimestamp(os.path.getctime(path)).strftime(
@@ -312,8 +286,7 @@ class TrainingPlanSecurityManager:
             training_plan_source, from_string=True
         )
 
-        # Match code hashes across registered and requested training plans.
-        # otherwise search only for `registered` training plans
+        # Match the code hash, optionally restricted to a status or a type.
 
         if state is None:
             _all_training_plans_with_status = None
@@ -638,7 +611,7 @@ class TrainingPlanSecurityManager:
             )
         hash_, algorithm, source = self._create_hash(path)
         # Verify no such training plan already exists in DB
-        self._check_training_plan_not_existing(None, hash_, algorithm)
+        self._check_training_plan_not_existing(None, hash_)
 
         # Get modification date
         mtime = datetime.fromtimestamp(os.path.getmtime(path))

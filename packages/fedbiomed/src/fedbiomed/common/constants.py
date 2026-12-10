@@ -177,12 +177,6 @@ class ComponentType(_BaseEnum):
     NODE = 2
 
 
-class HashingAlgorithms(_BaseEnum):
-    """Enumeration class, used to characterize the hashing algorithms"""
-
-    SHA256 = "SHA256"
-
-
 class TrainingPlanStatus(_BaseEnum):
     """Constant values for training plan type that will be saved into db
 

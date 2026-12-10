@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import pytest
 from fedbiomed.common.constants import (
     TrainingPlanApprovalStatus,
     TrainingPlanStatus,
@@ -46,7 +47,6 @@ class TestTrainingPlanSecurityManager(unittest.TestCase):
             db=self.db,
             node_id="test-id",
             node_name="test-name",
-            hashing="SHA256",
             tp_approval=True,
         )
 
@@ -77,17 +77,6 @@ class TestTrainingPlanSecurityManager(unittest.TestCase):
             self.tp_security_manager._create_hash(source, from_string=True),
             (digest, "SHA256", source),
         )
-
-    def test_training_plan_manager_02_create_hash_hashing_exception(self):
-        """Tests `create_hash` method is raising exception if hashing
-        algorithm does not exist"""
-        with self.assertRaises(FedbiomedTrainingPlanSecurityManagerError):
-            TrainingPlanSecurityManager(
-                db=self.db,
-                node_id="test-id",
-                node_name="test-name",
-                hashing="UNKNOWN_HASHING_ALGO",
-            )
 
     def test_training_plan_manager_03_create_hash_open_exceptions(self):
         """Tests `create_hash` method is raising appropriate exception if
@@ -337,32 +326,32 @@ class TestTrainingPlanSecurityManager(unittest.TestCase):
 
         self.db_mock.return_value.get.return_value = None
         result = self.tp_security_manager._check_training_plan_not_existing(
-            name="t", hash_="t", algorithm="SHA256"
+            name="t", hash_="t"
         )
         self.assertIsNone(result)
 
         self.db_mock.return_value.get.return_value = None
         result = self.tp_security_manager._check_training_plan_not_existing(
-            name=None, hash_="t", algorithm="SHA256"
+            name=None, hash_="t"
         )
         self.assertIsNone(result)
 
         self.db_mock.return_value.get.return_value = None
         result = self.tp_security_manager._check_training_plan_not_existing(
-            name=None, hash_=None, algorithm="SHA256"
+            name=None, hash_=None
         )
         self.assertIsNone(result)
 
         self.db_mock.return_value.get.return_value = {"name": "test"}
         with self.assertRaises(FedbiomedTrainingPlanSecurityManagerError):
             result = self.tp_security_manager._check_training_plan_not_existing(
-                name=None, hash_=None, algorithm="SHA256"
+                name=None, hash_="t"
             )
 
         self.db_mock.return_value.get.return_value = {"name": "test"}
         with self.assertRaises(FedbiomedTrainingPlanSecurityManagerError):
             result = self.tp_security_manager._check_training_plan_not_existing(
-                name="test", hash_=None, algorithm=None
+                name="test", hash_=None
             )
 
     def test_training_plan_manager_24_check_training_plan_status(self):
@@ -501,6 +490,43 @@ class TestTrainingPlanSecurityManager(unittest.TestCase):
         # check
         self.assertEqual(doc2[key_notsensible], doc[key_notsensible])
         self.assertFalse(key_sensible in doc2)
+
+
+TRAINING_PLAN = "class MyTrainingPlan:\n    def value(self):\n        return 1\n"
+
+
+@pytest.fixture
+def manager(tmp_path):
+    """Manager with approval enabled, on an empty database."""
+    manager = TrainingPlanSecurityManager(
+        str(tmp_path / "node.json"),
+        node_id="node_fixture",
+        node_name="Fixture node",
+        tp_approval=True,
+    )
+    yield manager
+    manager._tinydb.close()
+
+
+def test_requested_plan_is_pending_until_approved(manager):
+    """A plan requested by the researcher is stored pending, and runs once approved."""
+    request = ApprovalRequest(
+        researcher_id="researcher_fixture",
+        request_id="request_fixture",
+        training_plan=TRAINING_PLAN,
+        description="Requested plan",
+    )
+    assert manager.reply_training_plan_approval_request(request).success
+    found, record = manager.check_training_plan_status(
+        TRAINING_PLAN, TrainingPlanApprovalStatus.PENDING
+    )
+    assert found
+
+    manager.approve_training_plan(record["training_plan_id"])
+
+    assert manager.check_training_plan_status(
+        TRAINING_PLAN, TrainingPlanApprovalStatus.APPROVED
+    )[0]
 
 
 if __name__ == "__main__":  # pragma: no cover

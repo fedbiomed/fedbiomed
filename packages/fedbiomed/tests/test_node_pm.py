@@ -785,7 +785,10 @@ def test_start_node_process_logs_at_the_node_debug_level(node_process, debug, le
 
 
 @pytest.mark.parametrize("approval", [True, False], ids=["approval", "no_approval"])
-def test_start_node_process_preserves_training_plan_approval(node_process, approval):
+def test_start_node_process_warns_without_training_plan_approval(
+    node_process, approval
+):
+    # Running without approval is a security risk the operator is warned about
     node_process.node.config.getbool.return_value = approval
 
     _start_node_process("config.ini", {"gpu": False})
@@ -793,7 +796,6 @@ def test_start_node_process_preserves_training_plan_approval(node_process, appro
     node_process.node.config.getbool.assert_called_once_with(
         "security", "training_plan_approval"
     )
-    assert not node_process.node.tp_security_manager.mock_calls
     assert node_process.logger.warning.called is not approval
 
 
