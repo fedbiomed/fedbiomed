@@ -15,7 +15,7 @@ A basic configuration for the `node` component includes the following settings:
 
 - A Python environment
 - A unique node ID
-- Security parameters, such as training plan approval mode and hashing algorithms
+- Security parameters, such as training plan approval mode
 - Connection credentials for communicating with the `researcher` component
 
 !!! note "Note"

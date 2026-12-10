@@ -69,8 +69,6 @@ training_plan_approval = False
 ```
 As you can see, by default, training plan control (`training_plan_approval`) is disabled. For enabling or disabling this feature, you can change its value to `True` or `False`. Any values different from `True` or `False` will be counted as `False`. The node should be restarted to apply changes after updating the config file.
 
-The retired `hashing_algorithm` and `allow_default_training_plans` settings are removed from the loaded configuration. The old default-plan environment variable has no effect. The independent `training_plan_approval` switch keeps its configured value, including its default `False`.
-
 ### Using Fed-BioMed CLI
 
 Enable approval mode when creating or starting a node:
@@ -115,8 +113,7 @@ Training Plans are saved in the database with following details:
 }
 ```
 
-Note: training plan files are stored in the file system as `txt` files. Input training plan files used as
-registered training plans must have this format.
+Note: input training plan files used as registered training plans must be `txt` files.
 
 ### Using requested training plans
 
