@@ -3,7 +3,7 @@
 This distribution contains the GUI server and React frontend. The HTTP API
 belongs to `fedbiomed-node-api`; node and dataset operations belong to `fedbiomed`.
 
-Build from the repository root with `pdm build -p fedbiomed_gui` or with `pdm build -p local` to install `node`, `node-api` and the node `gui` packages and their dependencies all in one command.. The GUI build requires Yarn and compiles the frontend. To package an existing `ui/build`
+Build from the repository root with `pdm build -p packages/node-ui`, or use `pdm sync -G local` to install `node`, `node-api` and the node `gui` packages and their dependencies all in one command. The GUI build requires Yarn and compiles the frontend. To package an existing `ui/build`
 directory instead, set `FBM_SKIP_FRONTEND_BUILD=1`.
 
 This package depends on the matching `fedbiomed-node-api` version, which depends

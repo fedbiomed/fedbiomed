@@ -103,27 +103,28 @@ For developers, Fedbiomed supports the new experimental feature of pdm for confi
 
 If you do not wish to use this experimental feature, with your preferred environment manager, you can just use the 3 separate `pyproject.toml` files to install the dependencies. The `.toml` files are located in the root of each package:  root `packages/fedbiomed/pyproject.toml` for Fedbiomed (core), `packages/node-api/pyproject.toml` for the Node API, and `packages/node-ui/pyproject.toml` for the Node GUI. 
 
-**You can use `pdm sync -G local` to install `fedbiomed`, `fedbiomed-node-api` and `fedbiomed-gui` packages in one go.** The `local` group is provided for easy installation for developers, it installs all three packages in editable mode. Make sure you have selected the correct environme t before with `pdm use --venv MYENV`, if you are using pdm to manage your virtual environments. Details on using pdm to manage venvs can be found in [PDM environment selection](https://pdm-project.org/en/latest/usage/venv/).
+**You can use `pdm sync -G local` to install `fedbiomed`, `fedbiomed-node-api` and `fedbiomed-gui` packages in one go.** The `local` group is provided for easy installation for developers, it installs all three packages in editable mode, with the core `node` and `researcher` extras. Make sure you have selected the correct environment before with `pdm use --venv MYENV`, if you are using pdm to manage your virtual environments. Details on using pdm to manage venvs can be found in [PDM environment selection](https://pdm-project.org/en/latest/usage/venv/).
 
-The other pdm groups and what they install can be seen below:
+The extras and pdm groups, and what they install, can be seen below:
 
-| Group | Kind | Purpose |
+| Name | Kind | Purpose |
 | --- | --- | --- |
 | `node` | Published extra | Compatibility extra; currently empty because core includes the basic node. |
 | `researcher` | Published extra | Researcher tools, including Jupyter, TensorBoard, and matplotlib. |
 | `node-api` | Published extra | Matching `fedbiomed-node-api` distribution and its web dependencies. |
 | `gui` | Published extra | Matching GUI distribution, which depends on the API. |
-| `local` | Development group | Both API and GUI packages installed editable from this checkout. |
-| `test` | Development group | pytest, tox, coverage, and packaging test tools. |
+| `local` | Development group | Core with `node` and `researcher` extras, API, and GUI packages installed editable from this checkout. |
+| `test` | Development group | pytest and its plugins, including coverage. |
 | `dev` | Development group | pre-commit, which installs and runs Ruff and codespell. |
 | `docs` | Development group | MkDocs and documentation plugins. |
 
-Published extras are defined in `[project.optional-dependencies]`; development
+Published extras are defined in `[project.optional-dependencies]` of
+`packages/fedbiomed/pyproject.toml` and are not pdm groups; development
 groups are not extras available through `pip install "fedbiomed[...]"`.
 
 ### Verify a fresh installation
 
-After using pdm sync, you can verify the distributions are installed correctly with the command below:
+After using `pdm sync -G local`, you can verify the distributions are installed correctly with the command below:
 
 ```sh
 pdm run python -c 'from importlib.metadata import version; print({n: version(n) for n in ("fedbiomed", "fedbiomed-node-api", "fedbiomed-gui")})'
@@ -190,12 +191,12 @@ yarn install && yarn build
 
 ## Building the distributions
 
-If you wish to build your own Python wheels for publidcation: Core, Node API, and GUI have separate build configurations. From the repository root, you can build their wheels and source archives with:
+If you wish to build your own Python wheels for publication: Core, Node API, and GUI have separate build configurations. From the repository root, you can build their wheels and source archives with:
 
 ```sh
-pdm build
-pdm build -p fedbiomed_node_api
-pdm build -p fedbiomed_gui
+pdm build -p packages/fedbiomed
+pdm build -p packages/node-api
+pdm build -p packages/node-ui
 ```
 
 Core includes `fedbiomed` and its existing shared resources; the API includes
@@ -204,7 +205,7 @@ Core includes `fedbiomed` and its existing shared resources; the API includes
 Its source archive also contains the frontend sources and build hook.
 
 To reuse a prebuilt `packages/node-ui/ui/build` directory, run
-`FBM_SKIP_FRONTEND_BUILD=1 pdm build -p fedbiomed_gui`.
+`FBM_SKIP_FRONTEND_BUILD=1 pdm build -p packages/node-ui`.
 
 To check package contents and to test rebuilding the wheels from the created source archives:
 

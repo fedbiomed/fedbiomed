@@ -3,7 +3,7 @@
 The API backend builds as the separate `fedbiomed-node-api` distribution and
 depends on the matching `fedbiomed` version. Core's `node-api` extra selects it; `gui` selects the GUI distribution, which also depends on the API.
 
-Build from the repository root with `pdm build -p fedbiomed_node_api` or with `pdm build -p local` to install `node`, `node-api` and the node `gui` packages and their dependencies all in one command.
+Build from the repository root with `pdm build -p packages/node-api`, or use `pdm sync -G local` to install `node`, `node-api` and the node `gui` packages and their dependencies all in one command.
 
 No frontend assets or Yarn are required for this package's build. For local
 editable installation and PDM group selection, see the
