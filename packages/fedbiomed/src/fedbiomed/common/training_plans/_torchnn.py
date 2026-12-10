@@ -170,11 +170,6 @@ class TorchTrainingPlan(BaseTrainingPlan, metaclass=ABCMeta):
         self._share_persistent_buffers = training_args.get(
             "share_persistent_buffers", True
         )
-        # Set random seed (Pytorch-specific)
-        rseed = training_args.get("random_seed")
-
-        if rseed is not None:
-            torch.manual_seed(rseed)
         # Optionally set up differential privacy.
         self._dp_controller = DPController(training_args.dp_arguments() or None)
         # Configure aggregator-related arguments
