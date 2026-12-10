@@ -1026,6 +1026,7 @@ class TrainRequest(RequestReply, RequiresProtocolVersion):
         training_plan: Source code of training plan
         training_plan_class: Class name of the training plan
         round: number of rounds already executed for this experiment
+        random_seed: experiment random seed, from which the node derives its own seed
         aggregator_args: Arguments passed to the aggregator on the node side
         secagg_arguments: Arguments passed to the secure aggregation layer
         optim_aux_var: Optional dict of Optimizer auxiliary variables
@@ -1045,6 +1046,7 @@ class TrainRequest(RequestReply, RequiresProtocolVersion):
     training_plan: str
     training_plan_class: str
     round: int
+    random_seed: int
     aggregator_args: Dict
     secagg_arguments: Optional[Dict] = None
     optim_aux_var: Optional[Dict] = None

@@ -29,6 +29,7 @@ class TrainingJob(Job):
         round_: int,
         training_plan: BaseTrainingPlan,
         training_args: TrainingArgs,
+        random_seed: int,
         model_args: Optional[dict],
         data: FederatedDataset,
         nodes_state_ids: Dict[str, str],
@@ -47,6 +48,7 @@ class TrainingJob(Job):
                 training steps of a federated model between 2 aggregations).
             training_plan: TrainingPlan with properly initialized model and optimizer
             training_args: arguments for training
+            random_seed: experiment random seed, from which each node derives its own seed
             model_args: arguments for the model
             data: metadata of the federated data set
             nodes_state_ids: unique IDs of the node states saved remotely
@@ -68,6 +70,7 @@ class TrainingJob(Job):
         self._round_ = round_
         self._training_plan = training_plan
         self._training_args = training_args
+        self._random_seed = random_seed
         self._model_args = model_args
         self._data = data
         self._nodes_state_ids = nodes_state_ids
@@ -147,6 +150,7 @@ class TrainingJob(Job):
             "training": self._do_training,
             "model_args": self._model_args if self._model_args is not None else {},
             "round": self._round_,
+            "random_seed": self._random_seed,
             "training_plan": self._training_plan.source(),
             "training_plan_class": self._training_plan.__class__.__name__,
             "params": self._training_plan.get_model_params(
