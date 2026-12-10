@@ -8,6 +8,8 @@ from fedbiomed.node.db_entries import (
     DlbEntry,
     DlpEntry,
     DynamicDatasetEntry,
+    NodeConnectionStateEntry,
+    NodeProcessStateEntry,
     NodeStateEntry,
 )
 from sqlalchemy import delete, inspect, select
@@ -29,6 +31,8 @@ def database(db_path):
             DlbEntry,
             ChannelEntry,
             NodeStateEntry,
+            NodeProcessStateEntry,
+            NodeConnectionStateEntry,
         ]
     )
     return database
@@ -105,6 +109,34 @@ def _node_state(**kwargs):
     }
 
 
+def _process_state(**kwargs):
+    return {
+        "node_id": "node_1",
+        "node_name": "node",
+        "state": "running",
+        "action": "start",
+        "pid": 42,
+        "actor": {"source": "cli", "local_username": "user"},
+        "started_at": "2026-12-09T10:00:00Z",
+        "node_args": {"gpu": False, "gpu_num": 1},
+        "background": True,
+        **kwargs,
+    }
+
+
+def _connection_state(**kwargs):
+    return {
+        "node_id": "node_1",
+        "state": "connected",
+        "host": "localhost",
+        "port": "50051",
+        "mtls": True,
+        "certificate": {"cert_subject": "CN=researcher"},
+        "updated_at": "2026-12-09T10:00:00Z",
+        **kwargs,
+    }
+
+
 def _add(database, *entries):
     with database.transaction() as session:
         session.add_all(entries)
@@ -153,12 +185,49 @@ def test_dataset_id_is_generated_unless_given(model, data, prefix):
         (DlbEntry, "dlb_1", _dlb()),
         (ChannelEntry, "node_2", _channel()),
         (NodeStateEntry, "node_state_1", _node_state()),
+        (NodeProcessStateEntry, "node_1", _process_state()),
     ],
 )
 def test_entry_round_trip(database, model, entry_id, data):
     _add(database, _parent(), model.from_dict(data))
     with database.transaction() as session:
         assert session.get(model, entry_id).to_dict() == data
+
+
+def test_connection_states_are_numbered_in_the_order_they_are_added(database):
+    first, second = _connection_state(), _connection_state(state="failed")
+    _add(database, NodeConnectionStateEntry.from_dict(first))
+    _add(database, NodeConnectionStateEntry.from_dict(second))
+
+    with database.transaction() as session:
+        rows = session.scalars(select(NodeConnectionStateEntry).order_by("id"))
+        assert [row.to_dict() for row in rows] == [
+            {"id": 1, **first},
+            {"id": 2, **second},
+        ]
+
+
+@pytest.mark.parametrize(
+    "model, data",
+    [
+        (NodeProcessStateEntry, _process_state()),
+        (NodeConnectionStateEntry, _connection_state()),
+    ],
+    ids=["process", "connection"],
+)
+def test_node_state_tables_log_writes_only(database, monkeypatch, model, data):
+    operations = []
+    monkeypatch.setattr(
+        db_mod.logger,
+        "security_event",
+        lambda **fields: operations.append(fields["operation"]),
+    )
+
+    _add(database, model.from_dict(data))
+    with database.transaction() as session:
+        session.scalars(select(model)).all()
+
+    assert operations == ["insert"]
 
 
 @pytest.mark.parametrize(

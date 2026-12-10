@@ -6,8 +6,7 @@ This page describes the background of how a node process is launched and managed
 
 - spawning the node runtime in a child Python process
 - terminating that process on request
-- logging the process output to a file if the process is launched at background
-- storing the current process state and state history in the node database
+- storing the current process state in the node database
 - verifying the persisted state in the database with the operating-system process table
 
 The source file is `fedbiomed.node.node_pm.py`
@@ -40,27 +39,28 @@ The methods below are the main methods used for managing the node lifecycle. Nod
 
 | Method | Purpose |
 | --- | --- |
-| `start(node_args, background=False, actor=None, reason="start_requested")` | Starts the managed node process unless it is already running. |
+| `start(node_args, background=False, actor=None, reason="start_requested", force=False)` | Starts the managed node process unless it is already running; `force` starts it anyway. |
 | `stop(actor=None, reason="stop_requested")` | Terminates the running node process and persists the final state. |
-| `restart(node_args, background=False, actor=None, reason="restart_requested")` | Calls `stop()` then `start()` with the same actor and reason. |
-| `get_status()` | Returns the current `NodeState`, correcting stale persisted state when possible. |
+| `restart(node_args=None, background=None, actor=None, reason="restart_requested")` | Calls `stop()` then `start()` with the same actor and reason. Omitted `node_args` values and `background` come from the last start. |
+| `get_status()` | Returns the current `NodeProcessManager.State`, correcting stale persisted state when possible. |
+| `get_process_state()` | Returns the whole persisted process state, after the same check as `get_status()`. |
 
-NodeState is an enum, which can be:
+`NodeProcessManager.State` is an enum, which can be:
 
-- `NodeState.RUNNING`
-- `NodeState.STOPPING`
-- `NodeState.STOPPED`
-- `NodeState.UNKNOWN`
+- `State.RUNNING`
+- `State.STOPPING`
+- `State.STOPPED`
+- `State.UNKNOWN`
 
 `Unknown` is returned in when a stored process state does not exist in the database for the node.
 
-When `background=True`, stdout and stderr from the subprocess are appended to:
+The node writes its application logs to:
 
 ```text
-<node-root>/log/node_process.log
+<node-root>/log/application.log
 ```
 
-When `background=False`, output remains attached to the current terminal and the manager waits for the subprocess to exit.
+When `background=False`, the manager waits for the subprocess to exit.
 
 The optional parameters `actor` and `reason` are explained in more detail in the next section.
 
@@ -68,35 +68,26 @@ The optional parameters `actor` and `reason` are explained in more detail in the
 
 When the user wants to check the node status using the command `fedbiomed node status`, the function `get_status()` is called in the background. `get_status()` does not blindly trust the database. It reads the stored PID and checks it with `psutil`:
 
-- if the process exists but the database is not `RUNNING`, the database is updated to `RUNNING`;
-- if the database says `RUNNING` but the process is missing or zombie, the database is updated to `STOPPED`;
+- if the database says `RUNNING` but the process is missing or zombie, the database is updated to `STOPPED`, with action `status_check` and reason `status_mismatch_detected`;
 - otherwise the stored state is returned.
 
 This check ensures that the CLI and GUI status calls are meaningful; in case of a crash, manual process kill, or stale database entry.
 
-The functions `start()` and `stop()`, update the process state in the database. The updated fields can be seen in the table below:
+The functions `start()` and `stop()`, update the process state in the database. `start()` replaces the whole state of the previous run; `stop()` updates the fields below:
 
-| Argument   | Description |
+| Field   | Description |
 | ---        | --- |
-| pid: `int`   | The pid of the latest started node process. Normally retrieved from database by default, unless explicitly specified.
-| state:  `NodeState`   | The new NodeState after this call. 
-| action: `str`   | The action (or function) that triggered the state change. Some default values are: 'start', 'stop' and 'wait'
-| actor: `Optional[Dict[str, Any]`]    | Optional information on who initiated the action. By default, if launched from the CLI, it tries to retrieve the local username from the device. By default, if launched from the GUI (or from another web request), it will try to retrieve the user_id, email and role of the user.
+| state: `str`   | The new `NodeProcessManager.State` value.
+| action: `str`   | The action that triggered the state change: `start`, `stop` or `status_check`.
+| actor: `Optional[Dict[str, Any]]`    | Optional information on who initiated the action. By default, if launched from the CLI, it tries to retrieve the local username from the device. By default, if launched from the GUI (or from another web request), it will try to retrieve the user_id, email and role of the user.
 | reason: `Optional[str]`   | Optional reason for the state change.
 | exit_code: `Optional[int]` | Optional exit code for the process.
 
-Normally the pid and state information shouldn't be given by the user or developer, unless specifically for debugging purposes.
-
 ## Database Format
 
-Process state is stored in the node database, under the node root's `var` directory. The manager uses two TinyDB tables:
+Process state is stored in the node's SQLite database, under the node root's `var` directory, in the table `NodeProcessState`: one row per `node_id`, holding the current state. Every write to it is recorded in the security log, with the fields it sets.
 
-| Table | Purpose |
-| --- | --- |
-| `NodeProcessState` | Current state, one entry per `node_id`. |
-| `NodeProcessStateHistory` | Append-only history of lifecycle transitions. |
-
-Entries are represented as a `NodeProcessStateEntry` dataclass and include:
+Rows are represented as a `NodeProcessStateEntry` model and include:
 
 - `node_id`
 - `node_name`
@@ -109,16 +100,17 @@ Entries are represented as a `NodeProcessStateEntry` dataclass and include:
 - `started_at`
 - `stopped_at`
 - `exit_code`
+- `node_args`
+- `background`
 
 `updated_at`, `started_at` and `stopped_at` are stored as UTC ISO-8601 strings.
-When a manager is initialized, history entries older than 30 days are removed.
 
 ## Stop Semantics
 
 `stop()` first persists `STOPPING`, then tries to terminate the process recorded
 in the state table:
 
-1. If the manager has no running PID, it logs a warning and returns.
+1. If the node is not running, it logs a warning and returns.
 2. If the PID no longer exists, it records `STOPPED` with reason `process_not_found`.
 3. Otherwise it sends the signal SIGTERM `terminate()` and waits up to 5 seconds.
 4. If the process does not exit, it sends the signal SIGKILL `kill()` and waits up to 5 more seconds.
@@ -128,11 +120,11 @@ The node subprocess also installs `SIGTERM` and `SIGINT` handlers. When the node
 
 ## Foreground Exit Handling
 
-When the node is run in the foreground, the node process is a child of the foreground process, which essentially waits until the node process terminates gracefully. After the node terminates, the foreground process will check the database status, and if the database doesn't have a 'STOPPED' status, it will update it as:
+When the node is run in the foreground, the node process is a child of the foreground process, which essentially waits until the node process terminates gracefully. After the node terminates, the foreground process calls `get_status()`, and if the database still has a `RUNNING` status, it is updated as:
 
 ```text
-action = "wait"
-reason = "process_exited_abruptly"
+action = "status_check"
+reason = "status_mismatch_detected"
 state = "stopped"
 ```
 
@@ -143,7 +135,7 @@ This is to double-check the database's integrity in case of an unexpected shutdo
 When extending node lifecycle behavior:
 
 - Please always keep process-control behavior in `NodeProcessManager`, do not add additional functionality into CLI or GUI handlers.
-- Use `_set_process_state()` and `_get_process_state()` to read and write process state information.
+- Use `get_process_state()` to read process state information.
 - Verify `get_status()` returns the correct state, and updates the database if necessary.
 - Add targeted unit tests into `tests/test_node_pm.py`.
 

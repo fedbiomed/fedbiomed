@@ -39,11 +39,7 @@ from fedbiomed.node.node import (
     NodeContext,
     certificate_diagnostics,
 )
-from fedbiomed.node.node_pm import (
-    NodeConnectionStateManager,
-    NodeProcessManager,
-    NodeState,
-)
+from fedbiomed.node.node_pm import NodeConnectionStateManager, NodeProcessManager
 
 # Please use following code generate similar intro
 # print(pyfiglet.Figlet("doom").renderText(' fedbiomed node'))
@@ -364,12 +360,12 @@ def _connection_rows(entry) -> List[List[str]]:
 
 
 _STATE_COLORS = {
-    NodeState.RUNNING: "\033[32m",  # green
-    NodeState.STOPPED: "\033[31m",  # red
+    NodeProcessManager.State.RUNNING: "\033[32m",  # green
+    NodeProcessManager.State.STOPPED: "\033[31m",  # red
 }
 
 
-def _colored_state(state: NodeState) -> str:
+def _colored_state(state: NodeProcessManager.State) -> str:
     """Renders a node process state, colored when the output is a terminal.
 
     Args:
@@ -614,7 +610,7 @@ class NodeControl(CLIArgumentParser):
             print("Connection to researcher: none recorded yet")
         else:
             _print_table("Connection to researcher", _connection_rows(connection_state))
-            if status is not NodeState.RUNNING:
+            if status is not NodeProcessManager.State.RUNNING:
                 print(
                     "The node is not running, so this is the state it "
                     "was in when it stopped."
@@ -633,7 +629,7 @@ class NodeControl(CLIArgumentParser):
         print("\nRecent connection state changes, newest first:")
         for entry in history:
             print(
-                f"  {entry.updated_at or '-'}  {entry.state}"
+                f"  {entry.started_at or '-'}  {entry.state}"
                 + (f"  {entry.operation}" if entry.operation else "")
                 + (f"  {entry.reason}" if entry.reason else "")
             )

@@ -271,9 +271,9 @@ const ConnectionStatus = ({
                     </h3>
                     {connection.history.slice(0, historyShown).map((entry) => (
                         <DetailItem
-                            key={`${entry.updated_at}-${entry.operation}`}
+                            key={entry.id}
                             icon="clock"
-                            label={formatDateTime(entry.updated_at)}
+                            label={formatDateTime(entry.started_at)}
                             value={`${entry.state}`
                                 + `${entry.operation ? ` - ${entry.operation}` : ''}`}
                         />

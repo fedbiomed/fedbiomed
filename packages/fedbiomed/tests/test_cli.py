@@ -28,9 +28,11 @@ from fedbiomed.node.cli_utils._training_plan_management import (
     delete_training_plan,
     update_training_plan,
 )
-from fedbiomed.node.dataset_manager._db_dataclasses import NodeConnectionStateEntry
+from fedbiomed.node.db_entries import NodeConnectionStateEntry
 from fedbiomed.node.node import CertificateDiagnostic, DiagnosticSeverity
-from fedbiomed.node.node_pm import NodeState
+from fedbiomed.node.node_pm import NodeProcessManager
+
+State = NodeProcessManager.State
 
 NODE_ROOT = os.path.abspath("/fake/fbm-node")
 NODE_DATA_PATH = os.path.join(NODE_ROOT, NODE_DATA_FOLDER)
@@ -237,7 +239,10 @@ def test_dataset_add_from_file_exits_on_an_unreadable_file(
 def node_process_manager(mocker):
     """The `NodeProcessManager` the node CLI builds, mocked."""
     mocker.patch("fedbiomed.node.cli.intro")
-    return mocker.patch("fedbiomed.node.cli.NodeProcessManager")
+    manager = mocker.patch("fedbiomed.node.cli.NodeProcessManager")
+    # The CLI compares with the real states
+    manager.State = State
+    return manager
 
 
 @pytest.mark.parametrize(
@@ -326,7 +331,7 @@ def test_restart_passes_only_the_given_options(
 def node_status(mocker, node_process_manager):
     """Process and connection state `status` reports: stopped, never connected."""
     process = node_process_manager.return_value
-    process.get_status.return_value = NodeState.STOPPED
+    process.get_status.return_value = State.STOPPED
     connections = mocker.patch("fedbiomed.node.cli.NodeConnectionStateManager")
     connections.return_value.get_connection_state.return_value = None
     connections.return_value.get_connection_history.return_value = []
@@ -340,6 +345,7 @@ def _connection_entry(**overrides):
         "host": "10.0.0.9",
         "port": "50051",
         "mtls": True,
+        "started_at": "2026-09-03T07:00:00Z",
         "updated_at": "2026-09-03T07:18:32Z",
     }
     return NodeConnectionStateEntry(**{**fields, **overrides})
@@ -368,7 +374,7 @@ def test_status_without_a_recorded_connection(node_cli, node_status, capsys):
 
 
 @pytest.mark.parametrize(
-    "state, color", [(NodeState.RUNNING, "\033[32m"), (NodeState.STOPPED, "\033[31m")]
+    "state, color", [(State.RUNNING, "\033[32m"), (State.STOPPED, "\033[31m")]
 )
 @pytest.mark.parametrize("terminal", [True, False], ids=["terminal", "not_terminal"])
 def test_status_colors_the_process_state_only_on_a_terminal(
@@ -400,7 +406,8 @@ def test_status_lists_the_connection_history_only_when_asked(
 
     out = capsys.readouterr().out
     assert ("Recent connection state changes" in out) is listed
-    assert ("node_starting" in out) is listed
+    # Each change is listed at the time it happened
+    assert ("2026-09-03T07:00:00Z  disconnected  node_starting" in out) is listed
 
 
 def test_certificate_check_is_node_only(mocker):
