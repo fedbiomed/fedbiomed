@@ -5,6 +5,11 @@ requires-python = ">=3.11,<3.15"
 dependencies = []
 
 [dependency-groups]
+local = [
+    "fedbiomed[node,researcher]",
+    "fedbiomed-node-api",
+    "fedbiomed-gui",
+]
 docs = [
     "mkdocs-material>=9.5",
     "pymdown-extensions>=10.0",
