@@ -1,19 +1,11 @@
-from types import SimpleNamespace
-
 import pytest
 from fedbiomed.common.exceptions import FedbiomedError
-
-
-@pytest.fixture
-def process_manager(services, mocker):
-    manager = mocker.Mock()
-    manager.get_status.return_value = SimpleNamespace(value="running")
-    services["node_process_manager"] = manager
-    return manager
+from fedbiomed.node.node_pm import NodeProcessManager
 
 
 @pytest.mark.parametrize("action", ["start", "restart"])
 def test_node_start_and_restart(client, user_headers, process_manager, action):
+    process_manager.get_status.return_value = NodeProcessManager.State.RUNNING
     response = client.post(
         f"/api/node/{action}",
         json={"gpu_only": True, "gpu_num": -1, "debug": True},
@@ -29,17 +21,22 @@ def test_node_start_and_restart(client, user_headers, process_manager, action):
         "debug": True,
     }
     assert call["reason"] == f"{action}_requested_from_gui"
-    assert response.json["result"]["node_args"] == call["node_args"]
+    assert response.json["result"] == {
+        "state": "running",
+        "node_args": call["node_args"],
+    }
 
 
 def test_stop_node(client, user_headers, process_manager):
     response = client.post("/api/node/stop", json={}, headers=user_headers)
     assert response.status_code == 200
+    assert response.json["result"] == {"state": "stopped"}
     process_manager.stop.assert_called_once()
     assert process_manager.stop.call_args.kwargs["reason"] == "stop_requested_from_gui"
 
 
 def test_node_status(app, client, user_headers, process_manager):
+    process_manager.get_status.return_value = NodeProcessManager.State.RUNNING
     response = client.get("/api/node/status", headers=user_headers)
     assert response.status_code == 200
     assert response.json["result"]["node_id"] == app.config["ID"]

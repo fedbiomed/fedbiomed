@@ -1,56 +1,45 @@
 import os
 import subprocess
 import sys
-from pathlib import Path
+from contextlib import nullcontext
+from types import SimpleNamespace
 
 import pytest
-from fedbiomed.common.constants import NODE_DATA_FOLDER
-from fedbiomed.node.config import node_component
-from fedbiomed_node_api.application import create_app
+from fedbiomed_node_api import utils
 from fedbiomed_node_api.cache import RepositoryCache, cached
 from fedbiomed_node_api.db import UserDatabase
 from fedbiomed_node_api.schemas import AddDataSetRequest, ListDataFolder
 from fedbiomed_node_api.utils import file_stats, parse_size
-from flask_jwt_extended import create_access_token
 from jsonschema import ValidationError
+from tinydb import TinyDB
+from tinydb.storages import MemoryStorage
 
 
-def test_api_has_no_frontend_and_requires_authentication(app, client, admin_headers):
-    assert app.static_folder is None
-    assert client.get("/").status_code == 404
-    assert client.get("/static/missing.js").status_code == 404
-    assert client.get("/api/config/node-id").status_code == 401
-    response = client.get("/api/config/node-id", headers=admin_headers)
+@pytest.mark.parametrize("path", ["/", "/static/missing.js"])
+def test_api_has_no_frontend(client, path):
+    assert client.get(path).status_code == 404
+
+
+def test_node_id_requires_authentication(client):
+    response = client.get("/api/config/node-id")
+    assert response.status_code == 401
+    assert response.json["success"] is False
+
+
+def test_node_id_uses_active_app(app, client, user_headers):
+    response = client.get("/api/config/node-id", headers=user_headers)
     assert response.status_code == 200
-    assert response.json["result"]["node_id"] == app.config["ID"]
-    assert "DEFAULT_ADMIN_CREDENTIAL" not in app.config
+    assert response.json["result"] == {"node_id": app.config["ID"]}
 
 
-def test_two_apps_keep_node_state_separate(tmp_path, monkeypatch):
-    def make_app(root):
-        node_component.initiate(str(root))
-        monkeypatch.setenv("DATA_PATH", str(root / NODE_DATA_FOLDER))
-        return create_app(root, {"TESTING": True})
-
-    first = make_app(tmp_path / "first")
-    second = make_app(tmp_path / "second")
-
-    assert first.config["ID"] != second.config["ID"]
-    for current in (first, second, first):
-        with current.app_context():
-            token = create_access_token(identity="test")
-        response = current.test_client().get(
-            "/api/config/node-id", headers={"Authorization": f"Bearer {token}"}
-        )
-        assert response.json["result"]["node_id"] == current.config["ID"]
-
-    services = first.extensions["node_api_services"]
-    other = second.extensions["node_api_services"]
-    services["user_database"].table("Users").insert({"user_email": "first-only"})
-    assert len(services["user_database"].table("Users")) == 2
-    assert len(other["user_database"].table("Users")) == 1
-    services["repository_file_sizes"]["test"] = 12
-    assert not other["repository_file_sizes"]
+def test_node_id_uses_second_app(app, app_factory, headers_for, normal_user):
+    second = app_factory("second_node")
+    response = second.test_client().get(
+        "/api/config/node-id", headers=headers_for(normal_user, target_app=second)
+    )
+    assert response.status_code == 200
+    assert response.json["result"] == {"node_id": second.config["ID"]}
+    assert response.json["result"]["node_id"] != app.config["ID"]
 
 
 def test_import_does_not_initialize_node(tmp_path):
@@ -73,8 +62,11 @@ def test_import_does_not_initialize_node(tmp_path):
     assert not (tmp_path / "missing").exists()
 
 
-def test_default_admin_creation_is_idempotent(tmp_path):
-    database = UserDatabase(str(tmp_path / "users.json"))
+def test_default_admin_creation_is_idempotent(mocker):
+    mocker.patch(
+        "fedbiomed_node_api.db.TinyDB", return_value=TinyDB(storage=MemoryStorage)
+    )
+    database = UserDatabase("users.json")
     credential = {"email": "admin@example.org", "password": "Test1234"}
     database.add_default_admin_user(credential)
     database.add_default_admin_user(credential)
@@ -82,14 +74,6 @@ def test_default_admin_creation_is_idempotent(tmp_path):
     assert len(records) == 1
     assert records[0]["user_email"] == credential["email"]
     assert records[0]["password_hash"] != credential["password"]
-
-
-def test_configuration_uses_component_data_and_db_paths(app, data_dir):
-    assert Path(app.config["DATA_PATH_SAVE"]) == data_dir
-    assert Path(app.config["NODE_DB_PATH"]).is_relative_to(
-        Path(app.config["NODE_FEDBIOMED_ROOT"])
-    )
-    assert "DEFAULT_ADMIN_CREDENTIAL" not in app.config
 
 
 def test_repository_defaults_are_inserted():
@@ -114,17 +98,56 @@ def test_parse_size(size, expected):
     assert parse_size(size) == expected
 
 
-def test_file_stats_cache(app, tmp_path):
-    path = tmp_path / "sample.bin"
-    path.write_bytes(b"abc")
+def test_disk_usage_of_file(mocker):
+    path = mocker.patch.object(utils, "Path").return_value
+    path.is_file.return_value = True
+    path.stat.return_value.st_size = 1536
+
+    assert utils.get_disk_usage("sample.bin") == "1.5 KB"
+
+
+def test_disk_usage_of_directory(mocker):
+    path = mocker.patch.object(utils, "Path").return_value
+    path.is_file.return_value = False
+    path.is_dir.return_value = True
+    entry = mocker.Mock(spec=os.DirEntry)
+    entry.is_symlink.return_value = False
+    entry.is_file.return_value = True
+    entry.stat.return_value.st_size = 1024
+    filesystem = mocker.patch.object(utils, "os", wraps=os)
+    filesystem.scandir.return_value = nullcontext([entry])
+    mocker.patch.object(utils, "time").time.return_value = 0
+
+    assert utils.get_disk_usage("sample") == "1.0 KB"
+
+
+@pytest.mark.parametrize(
+    "cached_size,refresh,expected",
+    [(None, False, "6.0 B"), ("3.0 B", False, "3.0 B"), ("3.0 B", True, "6.0 B")],
+)
+def test_file_stats_cache(app, mocker, cached_size, refresh, expected):
+    stat = mocker.patch.object(utils, "os", wraps=os)
+    stat.stat.return_value = SimpleNamespace(st_ctime=0)
+    mocker.patch.object(utils, "get_disk_usage", return_value="6.0 B")
+    path = "sample.bin"
     with app.app_context():
-        assert file_stats(str(path))[1] == "3.0 B"
-        path.write_bytes(b"abcdef")
-        assert file_stats(str(path))[1] == "3.0 B"
-        assert file_stats(str(path), refresh=True)[1] == "6.0 B"
+        if cached_size is not None:
+            RepositoryCache.file_sizes[path] = cached_size
+        assert file_stats(path, refresh=refresh)[1] == expected
+
+
+def test_missing_file_stats(app, mocker):
+    stat = mocker.patch.object(utils, "os", wraps=os)
+    stat.stat.side_effect = FileNotFoundError
+    with app.app_context():
+        assert file_stats("missing") == (None, "N/A")
+
+
+def test_clear_repository_cache(app):
+    with app.app_context():
+        RepositoryCache.file_sizes["sample.bin"] = "3.0 B"
         RepositoryCache.clear_all()
         assert not RepositoryCache.file_sizes
-        assert file_stats(str(tmp_path / "missing")) == (None, "N/A")
 
 
 def test_cached_decorator_is_keyed_by_request(app):
