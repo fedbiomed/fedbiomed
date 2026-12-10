@@ -12,6 +12,7 @@ from ._config_utils import (
     get_existing_component_db_paths,
 )
 from ._fa_secagg_utils import flatten_fa_output, unflatten_fa_output
+from ._random import derive_seed, get_random_state, seed_all, set_random_state
 from ._secagg_utils import (
     divide,
     get_default_biprime,
@@ -77,4 +78,9 @@ __all__ = [
     # _fa_secagg_utils
     "flatten_fa_output",
     "unflatten_fa_output",
+    # _random
+    "seed_all",
+    "get_random_state",
+    "set_random_state",
+    "derive_seed",
 ]
