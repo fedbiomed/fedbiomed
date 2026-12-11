@@ -159,7 +159,7 @@ def approve_training_plan(
         + "\t training plan status "
         + m["training_plan_status"]
         + "\tdate_last_action "
-        + str(m["date_last_action"])
+        + str(m.get("date_last_action"))
         for m in non_approved_training_plans
     ]
 
