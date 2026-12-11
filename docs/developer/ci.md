@@ -42,7 +42,7 @@ All workflow definitions are under `.github/workflows`.
 
 | Workflow file | Responsibility | Triggers |
 | --- | --- | --- |
-| `build-test.yml` | Unit tests, the MNIST test, and documentation: the endpoint interpreters on hosted runners for a pull request, every interpreter on every runner on a schedule | Non-draft pull requests targeting `develop` or `master`, and Monday to Friday at 18:00 UTC |
+| `build-test.yml` | Python and frontend unit tests, the MNIST test, and documentation | Non-draft pull requests targeting `develop` or `master`, and Monday to Friday at 18:00 UTC |
 | `fbm-generic-test.yml` | Base implementation, used by the other workflows for documentation, unit, MNIST, and ordinary E2E jobs; also provides the configurable manual test UI | Called by other workflows or started manually |
 | `end-to-end.yml` | Ordinary E2E testing, with optional manually supplied JSON matrices | Monday to Friday at 23:00 UTC, push to `master`, or manual |
 | `endurance-tests.yml` | Long-running endurance tests on the Python endpoints | Saturday at 09:00 UTC or manual |
@@ -54,7 +54,7 @@ All workflow definitions are under `.github/workflows`.
 | `runner-maintenance.yml` | Bounded cleanup of the pip cache, Homebrew downloads, cached interpreters, and end-to-end datasets on the self-hosted runner | Monday at 01:00 UTC or manual |
 
 The workflow filename identifies the owner of a CI lane. The reusable
-`fbm-generic-test.yml` file owns the test implementation, while small caller
+`fbm-generic-test.yml` file owns the Python test implementation, while caller
 workflows such as `build-test.yml` and `end-to-end.yml` define when
 and with which matrix it runs.
 
@@ -62,10 +62,16 @@ and with which matrix it runs.
 
 ### Build test
 
-`build-test.yml` owns the same three suites for both of its triggers, and only
-the matrix changes between them. It calls `fbm-generic-test.yml` with the
-complete unit-test suite, the MNIST E2E smoke test, and one documentation build
-on Python 3.11 and `ubuntu-latest`.
+`build-test.yml` calls `fbm-generic-test.yml` for Python unit tests, the MNIST
+E2E smoke test, and one documentation build on Python 3.11 and `ubuntu-latest`.
+It also runs the React unit tests once per workflow run on Node.js 24 and
+`ubuntu-latest`. To run the same frontend checks locally:
+
+```sh
+cd packages/node-ui/ui
+yarn install --frozen-lockfile
+CI=true yarn test --watchAll=false --runInBand
+```
 
 For a non-draft pull request targeting `develop` or `master`:
 

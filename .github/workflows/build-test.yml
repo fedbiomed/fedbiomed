@@ -2,9 +2,9 @@
 name: Fed-BioMed Build Test
 run-name: ${{ github.event_name == 'schedule' && 'Fed-BioMed Full Build Test' || 'Fed-BioMed Build Test' }}
 description: |
-  Unit tests, the MNIST smoke test and one documentation build. Both triggers run
-  the same suites: a pull request takes the endpoint interpreters on the hosted
-  runners, the schedule takes every interpreter on every runner.
+  Python and frontend unit tests, the MNIST smoke test and one documentation
+  build. Pull requests use the endpoint Python interpreters on hosted runners.
+  Scheduled runs test every Python interpreter on every runner in the matrix.
 
 on:
   pull_request:
@@ -39,3 +39,28 @@ jobs:
       run-docs: true
       run-unit: true
       run-mnist: true
+
+  frontend-test:
+    name: Frontend unit tests
+    if: ${{ github.event_name == 'schedule' || github.event.pull_request.draft == false }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/node-ui/ui
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install Yarn
+        run: npm install --global yarn@1.22.22
+
+      - name: Install frontend dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Run frontend unit tests
+        env:
+          CI: "true"
+        run: yarn test --watchAll=false --runInBand
