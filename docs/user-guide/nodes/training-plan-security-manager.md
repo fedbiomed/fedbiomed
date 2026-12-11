@@ -7,7 +7,7 @@ We talk about "Training plan registration" as it is a whole training plan that i
 
 ## How the Training Plans get Registered, Approved and Controlled
 
-Training Plan registration and approval can be done through the Fed-BioMed node CLI (Command Line Interface) ou GUI (Graphical User Interface) before or after the node is started. Each training plan should have a unique name, a unique file path and a unique hash.
+Training Plan registration can be done through the Fed-BioMed node CLI (Command Line Interface), and approval through the CLI or GUI (Graphical User Interface), before or after the node is started. Each training plan should have a unique name and a unique hash.
 
 - During the **registration**, the `TrainingPlanSecurityManager` of the Fed-BioMed hashes the content of the training plan file and saves the hash into the persistent database.
 - During the **approval**, the training plan is then marked with `Approved` status in the database (`Approved Training Plans` in Figure 1).
@@ -34,7 +34,7 @@ Details of `Figure 1` workflow:
 
 ### Checksum Operation
 
-Checksum control operation is done by querying database for hash of the requested training plan. Therefore, the training plan files that are used should be saved and approved into database by using Fed-BioMed CLI ou GUI before the checksum verification operation (train request). This operation controls whether any existing and approved training plan matches the training plan requesting to train on the node.
+Checksum control operation is done by querying database for hash of the requested training plan. Therefore, the training plan files that are used should be saved and approved into database by using Fed-BioMed CLI or GUI before the checksum verification operation (train request). This operation controls whether any existing and approved training plan matches the training plan requesting to train on the node.
 
 `TrainingPlanSecurityManager` minifies training plan files just before hashing the training plan file. The minification process removes spaces and comments from the training plan file. The purpose of using minified training plans is to avoid errors when the requested training plan file has the same code but more or less comments or empty spaces than the training plan which is approved. Since the spaces and the comments will have no effect when executing training plans, this process will not open a back door for attacks. Therefore, having more spaces or comments than the registered training plan will not affect the checksum result (and thus the hashing).
 
@@ -101,7 +101,8 @@ Training Plans are saved in the database with following details:
     'name' : '<training-plan-name>',
     'description' : '<description>',
     'training_plan_type' : 'registered',
-    'training_plan_path' : '<path/to/training-plan/fıle>',
+    'training_plan_status' : 'Approved',
+    'training_plan' : '<source code of the training plan>',
     'training_plan_id' : '<Unique id for the training plan>',
     'researcher_id' : '<The ID of the researcher that sent this training plan or None>',
     'algorithm' : '<algorithm used for the hash of the training plan file>',
@@ -109,9 +110,12 @@ Training Plans are saved in the database with following details:
     'date_registered' : '<Registration date>',
     'date_created' : '<The date file has been created>',
     'date_modified' : '<The date file has been modified>',
-    'date_last_action' : '<The date file has been modified or hash recomputed>'
+    'date_last_action' : '<The date of the last registration, approval, rejection or file update, or None>',
+    'notes' : '<Notes given with the last approval or rejection, or None>'
 }
 ```
+
+Dates are in UTC, in ISO-8601 format (`2026-12-11T10:00:00Z`).
 
 Note: input training plan files used as registered training plans must be `txt` files.
 
@@ -129,7 +133,7 @@ After defining an `Experiment()` named `exp` in a researcher's notebook, the fol
 exp.training_plan_approve(MyTrainingPlan, description="A human readable description of the training plan")
 ```
 
-When receiving the training plan, `exp`'s nodes register the training plan in their persistent database with a type `registered`, a `Pending` status, and the `description` sent by the researcher. If a training plan with same hash already exists in the database, nothing is added and an error is returned to the researcher.
+When receiving the training plan, `exp`'s nodes register the training plan in their persistent database with a type `requested`, a `Pending` status, and the `description` sent by the researcher. If a training plan with same hash already exists in the database, nothing is added and the researcher is told the status of the existing training plan.
 
 A human reviewer then checks and decides whether the training plan should be authorized on the node, via the GUI or the CLI.
 
@@ -153,8 +157,8 @@ The command returns the list of training plans that can be approved/rejected, ch
 
 ```shell
 Select the training plan to approve:
-1) training_plan_5fa329d7-af27-4461-b7e7-87e5b8b5e7b6	 Model ID training_plan_5fa329d7-af27-4461-b7e7-87e5b8b5e7b6  training-plan status Pending	date_last_action None
-2) training_plan_281464db-ab53-494a-bd58-951957eee762    Model ID training_plan_281464db-ab53-494a-bd58-951957eee762  training-plan status Pending	date_last_action None
+1) training_plan_5fa329d7-af27-4461-b7e7-87e5b8b5e7b6	 Training plan ID training_plan_5fa329d7-af27-4461-b7e7-87e5b8b5e7b6	 training plan status Pending	date_last_action None
+2) training_plan_281464db-ab53-494a-bd58-951957eee762	 Training plan ID training_plan_281464db-ab53-494a-bd58-951957eee762	 training plan status Pending	date_last_action None
 Select: 1
 ```
 
@@ -180,9 +184,9 @@ Select:
 
 ### Using Registered training plans
 
-Registered training plans are training plans manually added to the node via the GUI or the CLI, from a file containing its training plan.
+Registered training plans are training plans manually added to the node via the CLI, from a file containing its training plan.
 
-The following command launches Fed-BioMed CLI for selecting a training plan file and entering a name and description for the training plan. The training plan name, its path and its hash should be unique. It means that you can not add the same training plan file multiple times.
+The following command launches Fed-BioMed CLI for selecting a training plan file and entering a name and description for the training plan. The training plan name and its hash should be unique. It means that you can not add the same training plan file multiple times.
 
 ```shell
 $ fedbiomed node --path ./my-node training-plan register
@@ -191,7 +195,7 @@ After selecting the training plan file, the training plan manager computes a has
 
 The training plan type is `registered`, and status is `Approved` for the training plans that are saved through Fed-BioMed CLI.
 
-As for requested training plans, registered training plans can later be viewed (`training-plan viw`), changed status (`training-plan approve` or `training-plan reject`) or removed (`training-plan delete`).
+As for requested training plans, registered training plans can later be viewed (`training-plan view`), changed status (`training-plan approve` or `training-plan reject`) or removed (`training-plan delete`).
 
 It is also possible to update registered training plans with a different file or the same training plan file whose content has changed. This is useful when working on a training plan, and you want it to be updated without having to remove it and restore it in database. The following command launches the CLI to select the training plan that will be updated
 
