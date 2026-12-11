@@ -156,10 +156,6 @@ def check_wheel_metadata_and_contents(package, wheel):
                 )
                 for name in names
             )
-            assert any(
-                "/share/fedbiomed/envs/common/default_training_plans/" in name
-                for name in names
-            )
             assert metadata.get_payload() == (ROOT / "README.md").read_text()
 
 
@@ -188,7 +184,6 @@ def check_installed_package(python, package, cwd, *, editable=False, source=None
             code += [
                 "shared = Path(sysconfig.get_path('data')) / 'share/fedbiomed'",
                 "assert (shared / 'envs/common/default_biprimes/biprime0.json').is_file()",
-                "assert (shared / 'envs/common/default_training_plans').is_dir()",
                 "assert (shared / 'notebooks').is_dir()",
             ]
     elif package == "fedbiomed_node_api":

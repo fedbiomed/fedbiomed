@@ -8,7 +8,7 @@ import os
 import re
 import uuid
 from datetime import datetime
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union, cast
+from typing import Any, Dict, List, Optional, Tuple, Union, cast
 
 from python_minifier import minify
 from tabulate import tabulate
@@ -16,7 +16,6 @@ from tinydb import Query, TinyDB
 
 from fedbiomed.common.constants import (
     ErrorNumbers,
-    HashingAlgorithms,
     TrainingPlanApprovalStatus,
     TrainingPlanStatus,
 )
@@ -29,30 +28,18 @@ from fedbiomed.common.message import (
     TrainingPlanStatusReply,
     TrainingPlanStatusRequest,
 )
-from fedbiomed.common.utils import SHARE_DIR
-
-# Collect provided hashing function into a dict
-HASH_FUNCTIONS: Dict[str, Callable[[], Any]] = {
-    HashingAlgorithms.SHA256.value: hashlib.sha256,
-    HashingAlgorithms.SHA384.value: hashlib.sha384,
-    HashingAlgorithms.SHA512.value: hashlib.sha512,
-    HashingAlgorithms.SHA3_256.value: hashlib.sha3_256,
-    HashingAlgorithms.SHA3_384.value: hashlib.sha3_384,
-    HashingAlgorithms.SHA3_512.value: hashlib.sha3_512,
-    HashingAlgorithms.BLAKE2B.value: hashlib.blake2s,
-    HashingAlgorithms.BLAKE2S.value: hashlib.blake2s,
-}
 
 
 class TrainingPlanSecurityManager:
     """Manages training plan approval for a node."""
+
+    _HASHING_ALGORITHM = "SHA256"
 
     def __init__(
         self,
         db: str,
         node_id: str,
         node_name: str,
-        hashing: str,
         tp_approval: bool = False,
     ) -> None:
         """Class constructor for TrainingPlanSecurityManager.
@@ -63,7 +50,6 @@ class TrainingPlanSecurityManager:
         Args:
             db: Path to database file.
             node_id: ID of the active node.
-            hashing: Hashing algorithm
             tp_approval: True if training plan approval is requested
         """
 
@@ -71,16 +57,12 @@ class TrainingPlanSecurityManager:
         self._node_name = node_name
 
         self._tp_approval = tp_approval
-        self._default_tps = os.path.join(
-            SHARE_DIR, "envs", "common", "default_training_plans"
-        )
         self._tinydb = TinyDB(db)
         self._tinydb.table_class = DBTable
         # dont use DB read cache for coherence when updating from multiple sources (eg: GUI and CLI)
         self._db = self._tinydb.table(name="TrainingPlans", cache_size=0)
         self._database = Query()
 
-        self._hashing = hashing
         self._tags_to_remove = ["hash", "date_modified", "date_created"]
 
     def _create_hash(self, source: str, from_string: bool = False):
@@ -93,10 +75,7 @@ class TrainingPlanSecurityManager:
             FedbiomedTrainingPlanSecurityManagerError: bad argument type
             FedbiomedTrainingPlanSecurityManagerError: file cannot be open
             FedbiomedTrainingPlanSecurityManagerError: file cannot be minified
-            FedbiomedTrainingPlanSecurityManagerError: Hashing algorithm does not exist in HASH_FUNCTION table
         """
-
-        hash_algo = self._hashing
 
         if not isinstance(source, str):
             raise FedbiomedTrainingPlanSecurityManagerError(
@@ -142,25 +121,17 @@ class TrainingPlanSecurityManager:
             raise FedbiomedTrainingPlanSecurityManagerError(
                 ErrorNumbers.FB606.value + f": cannot minify source code details: {err}"
             ) from err
-        # Hash training plan content based on active hashing algorithm
-        if hash_algo in HashingAlgorithms.list():
-            hashing = HASH_FUNCTIONS[hash_algo]()
-        else:
-            raise FedbiomedTrainingPlanSecurityManagerError(
-                f"{ErrorNumbers.FB606.value}: unknown hashing algorithm in the 'config'"
-                f"{self._hashing}"
-            )
+        hashing = hashlib.sha256()
 
         # Create hash from training plan minified training plan content and encoded as `utf-8`
         hashing.update(mini_content.encode("utf-8"))
 
-        return hashing.hexdigest(), hash_algo, source
+        return hashing.hexdigest(), self._HASHING_ALGORITHM, source
 
     def _check_training_plan_not_existing(
         self,
         name: Union[str, None] = None,
         hash_: Union[str, None] = None,
-        algorithm: Union[str, None] = None,
     ) -> None:
         """Check no training plan exists in database that matches specified criteria.
 
@@ -168,20 +139,13 @@ class TrainingPlanSecurityManager:
         exists in database matching this criterion. Raise an exception if such
         entry exists.
 
-        Hash and algorithm are checked together: if they both have non-None values,
-        it is checked whether database contains an entry that both matches
-        hash and algorithm.
-
         The current implementation of training plan database is based on the fact that:
         - training plan name is unique and
-        - training plan path is unique and
-        - pair of training plan hash plus hash algorithm is unique
+        - training plan hash is unique
 
         Args:
             name: Training plan name
-            path: Training plan file path
             hash_: Training plan hash
-            algorithm: Hashing algorithm
 
         Raises:
             FedbiomedTrainingPlanSecurityManagerError: at least one training plan exists in DB matching a criterion
@@ -196,18 +160,8 @@ class TrainingPlanSecurityManager:
                     f"same name: '{name}' Please use different name"
                 )
 
-        if hash_ is not None or algorithm is not None:
-            if algorithm is None:
-                training_plans_hash_get = self._db.get(self._database.hash == hash_)
-            elif hash_ is None:
-                training_plans_hash_get = self._db.get(
-                    self._database.algorithm == algorithm
-                )
-            else:
-                training_plans_hash_get = self._db.get(
-                    (self._database.hash == hash_)
-                    & (self._database.algorithm == algorithm)
-                )
+        if hash_ is not None:
+            training_plans_hash_get = self._db.get(self._database.hash == hash_)
 
             if training_plans_hash_get:
                 raise FedbiomedTrainingPlanSecurityManagerError(
@@ -231,9 +185,8 @@ class TrainingPlanSecurityManager:
                 throws an Exception FedbiomedTrainingPlanSecurityManagerError
             description: Description for training plan file.
             path: Exact path for the training plan that will be registered
-            training_plan_type: Default is `registered`. It means that training plan has been registered
-                by a user/hospital. Other value can be `default` which indicates
-                that training plan is default (training plans for tutorials/examples)
+            training_plan_type: `registered` for an administrator's local registration,
+                or `requested` for a researcher submission.
             training_plan_id: Pre-defined id for training plan. Default is None. When it is None method
                 creates unique id for the training plan.
             researcher_id: ID of the researcher who is owner/requester of the training plan file
@@ -242,7 +195,7 @@ class TrainingPlanSecurityManager:
             The ID of registered training plan
 
         Raises:
-            FedbiomedTrainingPlanSecurityManagerError: `training_plan_type` is not `registered` or `default`
+            FedbiomedTrainingPlanSecurityManagerError: `training_plan_type` is not `registered` or `requested`
             FedbiomedTrainingPlanSecurityManagerError: training plan is already registered into database
             FedbiomedTrainingPlanSecurityManagerError: training plan name is already used for saving another training plan
             FedbiomedTrainingPlanSecurityManagerError: database access problem
@@ -259,7 +212,7 @@ class TrainingPlanSecurityManager:
         training_plan_hash, algorithm, source = self._create_hash(path)
 
         # Verify no such training plan is already registered
-        self._check_training_plan_not_existing(name, training_plan_hash, None)
+        self._check_training_plan_not_existing(name, training_plan_hash)
 
         # Training plan file creation date
         ctime = datetime.fromtimestamp(os.path.getctime(path)).strftime(
@@ -297,64 +250,6 @@ class TrainingPlanSecurityManager:
             ) from err
         return training_plan_id
 
-    def check_hashes_for_registered_training_plans(self):
-        """Checks registered training plans (training plans either rejected or approved).
-
-        Makes sure training plan files exists and hashing algorithm is matched with specified
-        algorithm in the config file.
-
-        Raises:
-            FedbiomedTrainingPlanSecurityManagerError: cannot update training plan list in database
-        """
-
-        try:
-            training_plans, docs = self._db.search(
-                self._database.training_plan_type.all(
-                    TrainingPlanStatus.REGISTERED.value
-                ),
-                add_docs=True,
-            )
-        except Exception as e:
-            raise FedbiomedTrainingPlanSecurityManagerError(
-                ErrorNumbers.FB606.value
-                + f"database search operation failed, with following error: {str(e)}"
-            ) from e
-        logger.info("Checking hashes for registered training plans")
-        if not training_plans:
-            logger.info("There are no training plans registered")
-        else:
-            for training_plan, _doc in zip(training_plans, docs, strict=False):
-                # If training plan file is exists
-                if training_plan["algorithm"] != self._hashing:
-                    logger.info(
-                        f"Recreating hashing for : {training_plan['name']} \t {training_plan['training_plan_id']}"
-                    )
-                    hashing, algorithm, _ = self._create_hash(
-                        training_plan["training_plan"], from_string=True
-                    )
-
-                    # Verify no such training plan already exists in DB
-                    self._check_training_plan_not_existing(None, hashing, None)
-
-                    rtime = datetime.now().strftime("%d-%m-%Y %H:%M:%S.%f")
-                    try:
-                        self._db.update(
-                            {
-                                "hash": hashing,
-                                "algorithm": algorithm,
-                                "date_last_action": rtime,
-                            },
-                            self._database.training_plan_id.all(
-                                training_plan["training_plan_id"]
-                            ),
-                        )
-                    except Exception as err:
-                        raise FedbiomedTrainingPlanSecurityManagerError(
-                            ErrorNumbers.FB606.value
-                            + ": database update failed, with error "
-                            f" {str(err)}"
-                        ) from err
-
     def check_training_plan_status(
         self,
         training_plan_source: str,
@@ -365,7 +260,7 @@ class TrainingPlanSecurityManager:
         Sends a query to database to search for hash of requested training plan.
         If the hash matches with one of the
         training plans hashes in the DB, and if training plan has the specified status {approved, rejected, pending}
-        or training_plan_type {registered, requested, default}.
+        or training_plan_type {registered, requested}.
 
         Args:
             training_plan_source: The source code of requested training plan
@@ -391,8 +286,7 @@ class TrainingPlanSecurityManager:
             training_plan_source, from_string=True
         )
 
-        # If node allows defaults training plans search hash for all training plan types
-        # otherwise search only for `registered` training plans
+        # Match the code hash, optionally restricted to a status or a type.
 
         if state is None:
             _all_training_plans_with_status = None
@@ -683,155 +577,8 @@ class TrainingPlanSecurityManager:
 
         return TrainingPlanStatusReply(**reply)
 
-    def register_update_default_training_plans(self):
-        """Registers or updates default training plans.
-
-        Launched when the node is started through CLI, if `allow_default_training_plans` is enabled.
-        Checks the files saved into `default_training_plans` directory and update/register them based on following
-        conditions:
-
-        - Registers if there is a new training plan file which isn't saved into db.
-        - Updates if training plan is modified or if hashing algorithm has changed in config file.
-
-        Raises:
-            FedbiomedTrainingPlanSecurityManagerError: cannot read or update training plan database
-        """
-
-        # Get training plan files saved in the directory
-        training_plans_file = os.listdir(self._default_tps)
-
-        # Get only default training plans from DB
-        try:
-            training_plans = self._db.search(
-                self._database.training_plan_type == "default"
-            )
-        except Exception as e:
-            raise FedbiomedTrainingPlanSecurityManagerError(
-                ErrorNumbers.FB606.value
-                + f"database search operation failed, with following error: {str(e)}"
-            ) from e
-
-        # Get training plan names from list of training plans
-        training_plans_dict = {
-            training_plan.get("name"): training_plan for training_plan in training_plans
-        }
-        training_plans_name_db = list(training_plans_dict.keys())
-        # Default training plans not in database
-        training_plans_not_saved = list(
-            set(training_plans_file) - set(training_plans_name_db)
-        )
-        # Default training plans that have been deleted from file system but not in DB
-        training_plans_deleted = list(
-            set(training_plans_name_db) - set(training_plans_file)
-        )
-        # Training plans have already saved and exist in the database
-        training_plans_exists = list(
-            set(training_plans_file) - set(training_plans_not_saved)
-        )
-
-        # Register new default training plans
-        for training_plan in training_plans_not_saved:
-            self.register_training_plan(
-                name=training_plan,
-                description="Default training plan",
-                path=os.path.join(self._default_tps, training_plan),
-                training_plan_type="default",
-            )
-
-        # Remove training plans that have been removed from file system
-        for training_plan_name in training_plans_deleted:
-            try:
-                _, training_plan_doc = self._db.get(
-                    self._database.name == training_plan_name, add_docs=True
-                )
-                logger.info(
-                    "Removed default training plan file has been detected,"
-                    f" it will be removed from DB as well: {training_plan_name}"
-                )
-
-                self._db.remove(doc_ids=[training_plan_doc.doc_id])
-            except Exception as err:
-                raise FedbiomedTrainingPlanSecurityManagerError(
-                    ErrorNumbers.FB606.value + ": failed to update database, "
-                    f" with error {str(err)}"
-                ) from err
-        # Update training plans
-        for training_plan in training_plans_exists:
-            path = os.path.join(self._default_tps, training_plan)
-            mtime = datetime.fromtimestamp(os.path.getmtime(path))
-            try:
-                training_plan_info = self._db.get(self._database.name == training_plan)
-            except Exception as err:
-                raise FedbiomedTrainingPlanSecurityManagerError(
-                    ErrorNumbers.FB606.value
-                    + f": failed to get training_plan info for training plan {training_plan}"
-                    f"Details : {str(err)}"
-                ) from err
-
-            # Check if hashing algorithm has changed
-            try:
-                hash_, algorithm, _ = self._create_hash(
-                    os.path.join(self._default_tps, training_plan)
-                )
-
-                if training_plan_info["algorithm"] != self._hashing:
-                    # Verify no such training plan already exists in DB
-                    self._check_training_plan_not_existing(None, hash_, algorithm)
-                    logger.info(
-                        f"Recreating hashing for : {training_plan_info['name']} \t"
-                        f"{training_plan_info['training_plan_id']}"
-                    )
-
-                    self._db.update(
-                        {
-                            "hash": hash_,
-                            "algorithm": algorithm,
-                            "date_last_action": datetime.now().strftime(
-                                "%d-%m-%Y %H:%M:%S.%f"
-                            ),
-                        },
-                        self._database.training_plan_id
-                        == training_plan_info["training_plan_id"],
-                    )
-                # If default training plan file is modified update hashing
-                elif mtime > datetime.strptime(
-                    training_plan_info["date_modified"], "%d-%m-%Y %H:%M:%S.%f"
-                ):
-                    # only check when hash changes
-                    # else we have error because this training plan exists in database with same hash
-                    if hash_ != training_plan_info["hash"]:
-                        # Verify no such training plan already exists in DB
-                        self._check_training_plan_not_existing(None, hash_, algorithm)
-
-                    logger.info(
-                        "Modified default training plan file has been detected. "
-                        f"Hashing will be updated for: {training_plan}"
-                    )
-
-                    self._db.update(
-                        {
-                            "hash": hash,
-                            "algorithm": algorithm,
-                            "date_modified": mtime.strftime("%d-%m-%Y %H:%M:%S.%f"),
-                            "date_last_action": datetime.now().strftime(
-                                "%d-%m-%Y %H:%M:%S.%f"
-                            ),
-                        },
-                        self._database.training_plan_id
-                        == training_plan_info["training_plan_id"],
-                    )
-            except Exception as err:
-                # triggered if database update failed (see `update` method in tinydb code)
-                raise FedbiomedTrainingPlanSecurityManagerError(
-                    ErrorNumbers.FB606.value
-                    + ": Failed to update database, with error: "
-                    f"{str(err)}"
-                ) from err
-
     def update_training_plan_hash(self, training_plan_id: str, path: str) -> bool:
         """Updates an existing training plan entry in training plan database.
-
-        Training plan entry cannot be a default training plan.
 
         The training plan entry to update is indicated by its `training_plan_id`
         The new training plan file for the training plan is specified from `path`.
@@ -844,7 +591,6 @@ class TrainingPlanSecurityManager:
             Currently always returns True.
 
         Raises:
-            FedbiomedTrainingPlanSecurityManagerError: try to update a default training plan
             FedbiomedTrainingPlanSecurityManagerError: cannot read or update the training plan in database
         """
 
@@ -863,42 +609,32 @@ class TrainingPlanSecurityManager:
                 ErrorNumbers.FB606.value
                 + f": training plan with id {training_plan_id} not found in database"
             )
-        if training_plan["training_plan_type"] != TrainingPlanStatus.DEFAULT.value:
-            hash_, algorithm, source = self._create_hash(path)
-            # Verify no such training plan already exists in DB
-            self._check_training_plan_not_existing(None, hash_, algorithm)
+        hash_, algorithm, source = self._create_hash(path)
+        # Verify no such training plan already exists in DB
+        self._check_training_plan_not_existing(None, hash_)
 
-            # Get modification date
-            mtime = datetime.fromtimestamp(os.path.getmtime(path))
-            # Get creation date
-            ctime = datetime.fromtimestamp(os.path.getctime(path))
+        # Get modification date
+        mtime = datetime.fromtimestamp(os.path.getmtime(path))
+        # Get creation date
+        ctime = datetime.fromtimestamp(os.path.getctime(path))
 
-            try:
-                self._db.update(
-                    {
-                        "hash": hash_,
-                        "algorithm": algorithm,
-                        "date_modified": mtime.strftime("%d-%m-%Y %H:%M:%S.%f"),
-                        "date_created": ctime.strftime("%d-%m-%Y %H:%M:%S.%f"),
-                        "date_last_action": datetime.now().strftime(
-                            "%d-%m-%Y %H:%M:%S.%f"
-                        ),
-                        "training_plan": source,
-                    },
-                    self._database.training_plan_id == training_plan_id,
-                )
-            except Exception as err:
-                raise FedbiomedTrainingPlanSecurityManagerError(
-                    ErrorNumbers.FB606.value + ": update database failed. Details :"
-                    f"{str(err)}"
-                ) from err
-        else:
-            raise FedbiomedTrainingPlanSecurityManagerError(
-                ErrorNumbers.FB606.value
-                + "You cannot update default training plans. Please "
-                "update them through their files saved in `default_training_plans` directory "
-                "and restart your node"
+        try:
+            self._db.update(
+                {
+                    "hash": hash_,
+                    "algorithm": algorithm,
+                    "date_modified": mtime.strftime("%d-%m-%Y %H:%M:%S.%f"),
+                    "date_created": ctime.strftime("%d-%m-%Y %H:%M:%S.%f"),
+                    "date_last_action": datetime.now().strftime("%d-%m-%Y %H:%M:%S.%f"),
+                    "training_plan": source,
+                },
+                self._database.training_plan_id == training_plan_id,
             )
+        except Exception as err:
+            raise FedbiomedTrainingPlanSecurityManagerError(
+                ErrorNumbers.FB606.value + ": update database failed. Details :"
+                f"{str(err)}"
+            ) from err
 
         return True
 
@@ -1005,8 +741,6 @@ class TrainingPlanSecurityManager:
         Raises:
             FedbiomedTrainingPlanSecurityManagerError: bad type for parameter
             FedbiomedTrainingPlanSecurityManagerError: cannot read or remove training plan from the database
-            FedbiomedTrainingPlanSecurityManagerError: training plan is not a `registered` training plan
-                (thus a `default` training plan)
         """
 
         try:
@@ -1025,20 +759,13 @@ class TrainingPlanSecurityManager:
                 + f": training plan {training_plan_id} not in database"
             )
 
-        if training_plan["training_plan_type"] != TrainingPlanStatus.DEFAULT.value:
-            try:
-                self._db.remove(doc_ids=[doc.doc_id])
-            except Exception as err:
-                raise FedbiomedTrainingPlanSecurityManagerError(
-                    ErrorNumbers.FB606.value
-                    + f": cannot remove training plan from database. Details: {str(err)}"
-                ) from err
-        else:
+        try:
+            self._db.remove(doc_ids=[doc.doc_id])
+        except Exception as err:
             raise FedbiomedTrainingPlanSecurityManagerError(
                 ErrorNumbers.FB606.value
-                + "For default training plans, please remove training plan file from "
-                "`default_training_plans` and restart your node"
-            )
+                + f": cannot remove training plan from database. Details: {str(err)}"
+            ) from err
 
         return True
 

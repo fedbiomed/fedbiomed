@@ -253,9 +253,6 @@ def delete_training_plan(
 
     Does not modify or delete training plan file.
 
-    Deletes only registered and requested training_plans. For default training plans, files
-    should be removed directly from the file system.
-
     Args:
         tp_security_manager: Object for managing the training plan approval
         id: ID of the training plan that will be removed.
@@ -268,12 +265,6 @@ def delete_training_plan(
         tp_security_manager.list_training_plans(verbose=True)
 
     training_plans = tp_security_manager.list_training_plans(verbose=False)
-    training_plans = [
-        m
-        for m in training_plans
-        if m["training_plan_type"]
-        in [TrainingPlanStatus.REGISTERED.value, TrainingPlanStatus.REQUESTED.value]
-    ]
     if not training_plans:
         logger.warning("No training plans to delete")
         return

@@ -3,12 +3,12 @@ from unittest.mock import patch
 
 import pytest
 from fedbiomed.common.config import Config
-from fedbiomed.common.constants import ErrorNumbers
+from fedbiomed.common.constants import ErrorNumbers, __node_config_version__
 from fedbiomed.common.exceptions import (
     FedbiomedConfigurationError,
 )
 from fedbiomed.common.logger import SYSLOG_FACILITY_MAP
-from fedbiomed.node.config import NodeConfig
+from fedbiomed.node.config import NodeComponent, NodeConfig
 from fedbiomed.researcher.config import ResearcherConfig
 from packaging.version import Version
 
@@ -299,6 +299,25 @@ def test_node_config_migrate_new(config_env):
     with patch("fedbiomed.common.logger.logger.warning") as log_warn:
         config.migrate()
         log_warn.assert_not_called()
+
+
+def test_node_component_writes_migrated_config(tmp_path, monkeypatch):
+    """Initiating the node component on an older config writes it migrated."""
+    monkeypatch.setattr(Config, "vars", dict(Config.vars))
+    root = str(tmp_path / "node")
+    older = NodeComponent().initiate(root)
+    older.set("default", "version", "2.4.0")
+    older.set("security", "hashing_algorithm", "SHA512")
+    older.set("security", "allow_default_training_plans", "True")
+    older.write()
+
+    NodeComponent().initiate(root)
+
+    written = configparser.ConfigParser()
+    written.read(older.config_path)
+    assert written["default"]["version"] == str(__node_config_version__)
+    for key in ("hashing_algorithm", "allow_default_training_plans"):
+        assert not written.has_option("security", key)
 
 
 def test_researcher_config_generate(config_env):

@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, call
 import fedbiomed
 import pytest
 from fedbiomed.common.cli import CommonCLI
-from fedbiomed.common.constants import NODE_DATA_FOLDER, TrainingPlanStatus
+from fedbiomed.common.constants import NODE_DATA_FOLDER
 from fedbiomed.common.dataloadingplan import DataLoadingPlan
 from fedbiomed.common.exceptions import (
     FedbiomedDatasetError,
@@ -603,17 +603,36 @@ def test_get_map_modalities2folders_from_cli_maps_each_folder(
     ids=["update", "delete"],
 )
 def test_training_plan_action_warns_when_no_plan_applies(mocker, action, warning):
-    """Default training plans are files: they can be neither updated nor deleted."""
+    """An empty list leaves no training plan to update or delete."""
     logger = mocker.patch("fedbiomed.node.cli_utils._training_plan_management.logger")
     manager = MagicMock()
-    manager.list_training_plans.return_value = [
-        {"training_plan_type": TrainingPlanStatus.DEFAULT.value}
-    ]
+    manager.list_training_plans.return_value = []
 
     action(manager)
 
     logger.warning.assert_called_once_with(warning)
     manager.delete_training_plan.assert_not_called()
+
+
+@pytest.mark.parametrize("plan_id", [None, "tp-2"], ids=["interactive", "by_id"])
+def test_delete_training_plan_deletes_the_chosen_plan(mocker, monkeypatch, plan_id):
+    """The plan chosen from the menu, or given by its ID, is deleted."""
+    mocker.patch("fedbiomed.node.cli_utils._training_plan_management.logger")
+    monkeypatch.setattr("builtins.input", lambda _prompt="": "2")
+    manager = MagicMock()
+    manager.list_training_plans.return_value = [
+        {
+            "name": f"plan-{i}",
+            "training_plan_id": f"tp-{i}",
+            "training_plan_type": plan_type,
+            "training_plan_status": "Approved",
+        }
+        for i, plan_type in enumerate(["registered", "requested"], 1)
+    ]
+
+    delete_training_plan(manager, id=plan_id)
+
+    manager.delete_training_plan.assert_called_once_with("tp-2")
 
 
 @pytest.fixture
