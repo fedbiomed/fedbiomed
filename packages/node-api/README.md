@@ -21,3 +21,18 @@ The existing `fedbiomed node ... gui` command and
 
 Existing `config_gui.ini` files, GUI environment variables, user databases, and
 HTTP routes remain compatible. The default configuration template that was previously in the `fedbiomed_gui` package, is now in API `fedbiomed_node_api`.
+
+## Tests
+
+The project unit CI command collects the entire `packages/node-api/tests` tree.
+Run the suites individually from the repository root in the development environment.
+
+```sh
+python -m pytest -c packages/fedbiomed/pyproject.toml packages/node-api/tests/test_*.py
+python -m pytest -c packages/fedbiomed/pyproject.toml packages/node-api/tests/integration
+python -m pytest -c packages/fedbiomed/pyproject.toml packages/node-api/tests/e2e
+```
+
+The route unit tests use the Flask test client with isolated dependencies.
+Integration tests exercise specific API and Core interactions. The API end-to-end
+tests run workflows through the Flask test client with real node persistence.
