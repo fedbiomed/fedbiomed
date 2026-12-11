@@ -354,6 +354,27 @@ read it with `exp.random_seed()`, to reproduce a run afterwards.
   rounds, as if the node trained without interruption. To achieve this, the node saves its random state at the end of
   each training round, together with the rest of its state (e.g. the optimizer state).
 
+!!! info "Re-creating the model does not re-seed the researcher"
+    On the researcher, the random state continues after the seed is set. If you re-create the model later, for instance
+    with `exp.set_model_args(..., keep_weights=False)` or `exp.set_training_plan_class(..., keep_weights=False)`, it is
+    initialized from the current random state, not from the seed. To initialize the new model reproducibly, set a
+    different seed just before re-creating it, e.g. `exp.set_random_seed(43)`. Note that this also re-seeds the nodes at
+    the next round they train in.
+
+!!! warning "Where to put random operations in your training plan"
+    Random operations in `init_model`, `init_optimizer`, `training_data` and `training_step` are covered by the seed.
+    Code that runs at the module level of the training plan file, or in the training plan's `__init__`, runs on the
+    node *before* it is seeded: **random operations there are not reproducible**.
+
+!!! note "Limitations"
+    - Random number generators created explicitly by your code (e.g. `numpy.random.default_rng()` or a
+      `torch.Generator`) are not controlled by the seed.
+    - The seed also seeds the GPU random number generators, but their state is not saved from one round to the next.
+      Moreover, fully reproducible results on GPU also require deterministic algorithms, see
+      [PyTorch reproducibility](https://pytorch.org/docs/stable/notes/randomness.html).
+
+#### Details
+
 The table below summarizes the behaviour in the different situations.
 
 | Situation | What happens |
@@ -363,29 +384,7 @@ The table below summarizes the behaviour in the different situations.
 | `exp.set_random_seed()` with a new value, between rounds | Each node is re-seeded at the next round it trains in. The researcher is re-seeded immediately. The model is **not** re-initialized |
 | `exp.set_random_seed()` with the current value | Nothing happens: all random states continue |
 | `Experiment.load_breakpoint()` | The seed and the nodes' random states of that round are restored: resuming gives the same results as the original run |
-| `Experiment.load_breakpoint()`, then `exp.set_random_seed()` with a new value | The run deliberately diverges from the original one |
-
-!!! info "Re-creating the model does not re-seed the researcher"
-    On the researcher, the random state continues after the seed is set. If you re-create the model later, for instance
-    with `exp.set_model_args(..., keep_weights=False)` or `exp.set_training_plan_class(...)`, it is initialized from the
-    current random state, not from the seed. Running the same script still gives the same results.
-
-!!! warning "Where to put random operations in your training plan"
-    Random operations in `init_model`, `init_optimizer`, `training_data` and `training_step` are covered by the seed.
-    Code that runs at the module level of the training plan file, or in the training plan's `__init__`, runs on the
-    node *before* it is seeded: random operations there are not reproducible.
-
-!!! note "Limitations"
-    - Random number generators created explicitly by your code (e.g. `numpy.random.default_rng()` or a
-      `torch.Generator`) are not controlled by the seed.
-    - The seed also seeds the GPU random number generators, but their state is not saved from one round to the next.
-      Moreover, fully reproducible results on GPU also require deterministic algorithms, see
-      [PyTorch reproducibility](https://pytorch.org/docs/stable/notes/randomness.html).
-
-!!! info "Migrating from `training_args['random_seed']`"
-    Previous versions of Fed-BioMed accepted a `random_seed` training argument, which reset the random state at the
-    beginning of every round. It has been removed: passing it in the training arguments raises an error. Use
-    `Experiment(random_seed=...)` or `exp.set_random_seed(...)` instead.
+| `Experiment.load_breakpoint()`, then `exp.set_random_seed()` with a new value | The run deliberately diverges from the original one. The experiment and nodes are reseeded |
 
 ### Aggregator
 
