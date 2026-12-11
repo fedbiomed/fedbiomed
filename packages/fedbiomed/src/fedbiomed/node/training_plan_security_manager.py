@@ -4,9 +4,7 @@
 """Manages training plan approval for a node."""
 
 import hashlib
-import os
 import uuid
-from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 from python_minifier import minify
@@ -38,7 +36,7 @@ class TrainingPlanSecurityManager:
 
     _HASHING_ALGORITHM = "SHA256"
     # Left out of the training plans given to the GUI and CLI, for security reasons
-    _HIDDEN_FIELDS = ("hash", "date_created", "date_modified")
+    _HIDDEN_FIELDS = ("hash",)
     # Tables this manager owns; the only ones it reads or writes
     MODELS = (TrainingPlanEntry,)
 
@@ -64,14 +62,6 @@ class TrainingPlanSecurityManager:
         self._tp_approval = tp_approval
         self._database = get_database(db)
         self._database.create_tables(self.MODELS)
-
-    @staticmethod
-    def _file_dates(path: str) -> Tuple[str, str]:
-        """Creation and modification dates of the file at `path`."""
-        return (
-            utc_iso(datetime.fromtimestamp(os.path.getctime(path), timezone.utc)),
-            utc_iso(datetime.fromtimestamp(os.path.getmtime(path), timezone.utc)),
-        )
 
     def _create_hash(self, source: str, from_string: bool = False):
         """Creates hash with given training plan
@@ -181,7 +171,6 @@ class TrainingPlanSecurityManager:
             )
 
         training_plan_hash, algorithm, source = self._create_hash(path)
-        date_created, date_modified = self._file_dates(path)
         now = utc_iso()
         entry = TrainingPlanEntry.from_dict(
             dict(
@@ -194,8 +183,6 @@ class TrainingPlanSecurityManager:
                 training_plan_status=TrainingPlanApprovalStatus.APPROVED.value,
                 algorithm=algorithm,
                 researcher_id=researcher_id,
-                date_created=date_created,
-                date_modified=date_modified,
                 date_registered=now,
                 date_last_action=now,
             )
@@ -368,8 +355,6 @@ class TrainingPlanSecurityManager:
                             training_plan_type=TrainingPlanStatus.REQUESTED.value,
                             training_plan_status=TrainingPlanApprovalStatus.PENDING.value,
                             algorithm=hash_algo,
-                            date_created=now,
-                            date_modified=now,
                             date_registered=now,
                             researcher_id=request.researcher_id,
                         )
@@ -495,7 +480,6 @@ class TrainingPlanSecurityManager:
         """
 
         hash_, algorithm, source = self._create_hash(path)
-        date_created, date_modified = self._file_dates(path)
         now = utc_iso()
 
         with self._database.transaction() as session:
@@ -507,8 +491,6 @@ class TrainingPlanSecurityManager:
                 )
             training_plan.hash = hash_
             training_plan.algorithm = algorithm
-            training_plan.date_modified = date_modified
-            training_plan.date_created = date_created
             training_plan.date_last_action = now
             training_plan.training_plan = source
 

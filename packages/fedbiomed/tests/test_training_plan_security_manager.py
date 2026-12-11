@@ -131,7 +131,7 @@ def test_registered_plan_is_approved_with_its_file_content(manager, plan_file):
         "training_plan_type": "registered",
         "training_plan_status": "Approved",
     }
-    dates = ("date_created", "date_modified", "date_registered", "date_last_action")
+    dates = ("date_registered", "date_last_action")
     assert all(ISO_DATE.fullmatch(plan[date]) for date in dates)
 
 
@@ -205,13 +205,10 @@ def test_unknown_plan_is_not_found(manager):
 
 
 @pytest.mark.parametrize("secure, shown", [(True, False), (False, True)])
-def test_get_by_id_hides_hash_and_file_dates_when_secure(
-    manager, plan_file, secure, shown
-):
+def test_get_by_id_hides_the_hash_when_secure(manager, plan_file, secure, shown):
     plan = manager.get_training_plan_by_id(_register(manager, plan_file), secure)
 
-    for key in ("hash", "date_created", "date_modified"):
-        assert (key in plan) is shown
+    assert ("hash" in plan) is shown
 
 
 def test_requested_plan_is_saved_pending(manager):
@@ -408,13 +405,13 @@ def test_unknown_plan_cannot_be_deleted(manager):
         manager.delete_training_plan("tp_1")
 
 
-def test_list_gives_plans_without_hash_and_file_dates(manager, plan_file):
+def test_list_gives_plans_without_the_hash(manager, plan_file):
     _register(manager, plan_file)
 
     (plan,) = manager.list_training_plans(verbose=False)
 
     assert plan["training_plan"] == SOURCE
-    assert not {"hash", "date_created", "date_modified"} & plan.keys()
+    assert "hash" not in plan
 
 
 @pytest.mark.parametrize(
