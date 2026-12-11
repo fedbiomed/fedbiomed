@@ -116,6 +116,8 @@ class TestRound(unittest.TestCase):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.db = os.path.join(self.temp_dir.name, "test-db.json")
         self.root = os.path.join(self.temp_dir.name, "tests")
+        self.state_file_path = os.path.join(self.temp_dir.name, "node-state-file")
+        self.state_manager_mock.return_value.generate_folder_and_create_file_name.return_value = self.state_file_path
         self.tp_security_manager_mock = MagicMock(spec=TrainingPlanSecurityManager)
         # instantiate Round class
         self.r1 = Round(
