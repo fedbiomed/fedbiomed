@@ -78,6 +78,11 @@ it does not migrate the old VPN configuration, and mTLS remains required.
 
 ## Messaging protocol
 
+### Version 9
+
+Version 9 adds the experiment random seed (`random_seed`) to the `TrainRequest` message, and removes `random_seed`
+from the training arguments. See [Random Seed](../researcher/experiment.md#random-seed).
+
 ### Version 8
 
 Version 8 removes the packaged default node-to-node EC private key. Channel
@@ -87,3 +92,18 @@ This setup format is incompatible with version 7, which encrypted the initial
 exchange with the repository-wide default key. Researchers and all nodes
 participating in the same federation must therefore use messaging protocol
 version 8 together.
+
+## Researcher breakpoint
+
+### Version 5
+
+Version 5 saves the experiment random seed (`random_seed`) in the breakpoint. Breakpoints of version 4 cannot be
+loaded: their training arguments contain `random_seed`, which is no longer a valid training argument.
+
+## Node state
+
+### Version 2.1
+
+Version 2.1 adds the node random state (`random_state`) to the node state, so that the random state of a node continues
+from one round to the next. Node states of version 2 can still be loaded: the node is then seeded again from the
+experiment random seed.

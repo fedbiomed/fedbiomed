@@ -3,6 +3,7 @@
 
 import inspect
 import os
+import secrets
 import uuid
 from abc import ABC
 from contextlib import contextmanager
@@ -20,7 +21,11 @@ from fedbiomed.common.training_plans import (
     SKLearnTrainingPlan,
     TorchTrainingPlan,
 )
-from fedbiomed.common.utils import import_class_from_file, import_class_object_from_file
+from fedbiomed.common.utils import (
+    import_class_from_file,
+    import_class_object_from_file,
+    seed_all,
+)
 from fedbiomed.researcher.federated_workflows.jobs import (
     TrainingPlanApproveJob,
     TrainingPlanCheckJob,
@@ -64,6 +69,7 @@ class TrainingPlanWorkflow(FederatedWorkflow, ABC):
         training_plan_class: Optional[TrainingPlanT] = None,
         training_args: Optional[Union[TrainingArgs, dict]] = None,
         model_args: Optional[Dict] = None,
+        random_seed: Optional[int] = None,
         **kwargs,
     ) -> None:
         """Constructor of the class.
@@ -78,6 +84,10 @@ class TrainingPlanWorkflow(FederatedWorkflow, ABC):
                 output and input feature dimension, etc.
             training_args: contains training arguments passed to the `training_routine`
                 of the training plan when launching it: lr, epochs, batch_size...
+            random_seed: experiment random seed, used to seed the researcher's global random state
+                (hence the initialization of the model) and the nodes. If None, a seed is drawn from
+                OS entropy. Please see
+                [`set_random_seed`][fedbiomed.researcher.federated_workflows.TrainingPlanWorkflow.set_random_seed]
             *args: Extra positional arguments from parent class
                 [`FederatedWorkflow`][fedbiomed.researcher.federated_workflows.FederatedWorkflow]
             **kwargs: Arguments of parent class
@@ -114,10 +124,13 @@ class TrainingPlanWorkflow(FederatedWorkflow, ABC):
         # The _training_plan_file attribute represents the path of the file where the training plan is saved.
         # It cannot be modified by the user
         self._training_plan_file = None
+        self._random_seed: Optional[int] = None
 
         # initialize object
         super().__init__(*args, **kwargs)
 
+        # must be set before the training plan class, so that the model initialization is seeded
+        self.set_random_seed(random_seed)
         self.set_training_args(training_args)
         self.set_model_args(model_args)
         self.set_training_plan_class(training_plan_class)
@@ -272,6 +285,17 @@ class TrainingPlanWorkflow(FederatedWorkflow, ABC):
         return self._model_args
 
     @exp_exceptions
+    def random_seed(self) -> int:
+        """Retrieves the experiment random seed.
+
+        Please see also [`set_random_seed`][fedbiomed.researcher.federated_workflows.TrainingPlanWorkflow.set_random_seed]
+
+        Returns:
+            The experiment random seed
+        """
+        return self._random_seed
+
+    @exp_exceptions
     def info(
         self, info: Optional[Dict] = None, missing: str = ""
     ) -> Tuple[Dict[str, List[str]], str]:
@@ -300,7 +324,12 @@ class TrainingPlanWorkflow(FederatedWorkflow, ABC):
         if info is None:
             info = self._create_default_info_structure()
         info["Arguments"].extend(
-            ["Training Plan Class", "Model Arguments", "Training Arguments"]
+            [
+                "Training Plan Class",
+                "Model Arguments",
+                "Training Arguments",
+                "Random Seed",
+            ]
         )
         info["Values"].extend(
             [
@@ -309,6 +338,7 @@ class TrainingPlanWorkflow(FederatedWorkflow, ABC):
                     self._training_plan_class,
                     self._model_args,
                     self._training_args,
+                    self._random_seed,
                 ]
             ]
         )
@@ -357,6 +387,38 @@ class TrainingPlanWorkflow(FederatedWorkflow, ABC):
             raise FedbiomedExperimentError(msg)
 
         return self._training_args.dict()
+
+    @exp_exceptions
+    def set_random_seed(self, random_seed: Optional[int] = None) -> int:
+        """Sets the experiment random seed.
+
+        The seed is used:
+
+        - on the researcher side, to seed the python, numpy and torch global random states
+            immediately. The random states then continue: a model instantiated later (e.g. by
+            `set_model_args` or `set_training_plan_class`) is initialized from the current random
+            state, not re-seeded. Setting the seed does not re-initialize an already instantiated model.
+        - on the node side, to seed each node with its own seed, derived from the experiment
+            seed and the node ID. A node is seeded the first time it trains with a given
+            experiment seed; afterwards its random state continues from one round to the next.
+
+        Setting the seed to its current value does nothing, neither on the researcher
+        nor on the nodes: all random states continue.
+
+        Args:
+            random_seed: the random seed. If None, a seed is drawn from OS entropy.
+
+        Returns:
+            The experiment random seed
+        """
+        if random_seed is None:
+            random_seed = secrets.randbits(32)
+        if random_seed == self._random_seed:
+            return self._random_seed
+        self._random_seed = random_seed
+        seed_all(self._random_seed)
+        logger.info(f"Experiment random seed set to {self._random_seed}")
+        return self._random_seed
 
     @exp_exceptions
     def set_training_plan_class(
@@ -510,6 +572,7 @@ class TrainingPlanWorkflow(FederatedWorkflow, ABC):
           - training_args
           - training_plan_class
           - model_args
+          - random_seed
         """
         # save training plan to file
         training_plan_module = "model_" + str(uuid.uuid4())
@@ -523,6 +586,7 @@ class TrainingPlanWorkflow(FederatedWorkflow, ABC):
                 "model_args": self._model_args,
                 "training_plan_class_name": self._training_plan_class.__name__,
                 "training_args": self._training_args.get_state_breakpoint(),
+                "random_seed": self._random_seed,
             }
         )
 
@@ -592,6 +656,7 @@ class TrainingPlanWorkflow(FederatedWorkflow, ABC):
             class_name=saved_state.get("training_plan_class_name"),
         )
 
+        loaded_exp.set_random_seed(saved_state["random_seed"])
         loaded_exp.set_model_args(saved_state["model_args"])
         loaded_exp.set_training_plan_class(tp_class)
         loaded_exp.set_training_args(

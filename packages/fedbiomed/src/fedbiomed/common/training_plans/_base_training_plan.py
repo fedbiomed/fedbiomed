@@ -3,7 +3,6 @@
 
 """Base class defining the shared API of all training plans."""
 
-import random
 from abc import ABCMeta, abstractmethod
 from collections import OrderedDict
 from typing import (
@@ -176,11 +175,6 @@ class BaseTrainingPlan(metaclass=ABCMeta):
         self._training_args = training_args.pure_training_arguments()
         self._node_id = node_id
         self._set_round(round)
-        # Set random seed: the seed can be either None or an int provided by the researcher.
-        # when it is None, both random.seed and np.random.seed rely on the OS to generate a random seed.
-        rseed = training_args.get("random_seed")
-        random.seed(rseed)
-        np.random.seed(rseed)
         logger.debug(
             "Base Training plan post_init completed: "
             f"class={self.__class__.__name__} "
@@ -189,8 +183,7 @@ class BaseTrainingPlan(metaclass=ABCMeta):
             f"training_args_keys={sorted(self._training_args.keys()) if isinstance(self._training_args, dict) else None} "
             f"loader_args_keys={sorted(self._loader_args.keys()) if isinstance(self._loader_args, dict) else None} "
             f"optimizer_args_keys={sorted(self._optimizer_args.keys()) if isinstance(self._optimizer_args, dict) else None} "
-            f"aggregator_args_keys={sorted(self._aggregator_args.keys()) if isinstance(self._aggregator_args, dict) else None} "
-            f"random_seed_set={rseed is not None}"
+            f"aggregator_args_keys={sorted(self._aggregator_args.keys()) if isinstance(self._aggregator_args, dict) else None}"
         )
 
     def _add_dependency(self, dep: List[str]) -> None:

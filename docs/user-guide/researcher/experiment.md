@@ -38,7 +38,8 @@ exp = Experiment(tags=tags,
                  training_args=training_args,
                  round_limit=rounds,
                  aggregator=FedAverage(),
-                 node_selection_strategy=None)
+                 node_selection_strategy=None,
+                 random_seed=42)
 
 ```
 
@@ -288,47 +289,6 @@ Note that the `loader_arguments`, as well as any additional keyword arguments th
 Please refer to the [`training_data`](../../user-guide/researcher/training-data.md) method
 documentation for more details.
 
-#### Setting a random seed for reproducibility
-
-The `random_seed` argument allows to set a random seed at the beginning of each round.
-
-!!! info "`random_seed` is set both on the node and the researcher"
-    The `random_seed` is set whenever the `TrainingPlan` is instantiated: both on the researcher side before sending
-    the train command for a new round, and on the node side at the beginning of the configuration of the new training
-    round.
-
-Setting the `random_seed` affects:
-
-- the random initialization of model parameters at the beginning of the experiment
-- the random splitting of data between training and testing subset
-- the random shuffling of data in the `DataLoader`
-- any other random effect on the node and researcher side.
-
-The same seed is used for the built-in `random` module, `numpy.random` and `torch.random`, effectively equivalent to:
-```python
-import random
-import numpy as np
-import torch
-
-random.seed(training_args['random_seed'])
-np.random.seed(training_args['random_seed'])
-torch.manual_seed(training_args['random_seed'])
-```
-
-!!! warning "`random_seed` is reset at every round"
-    The random_seed argument will be reset to the specified value at the beginning of every round.
-
-Because of this, the same sequence will be used for random effects like shuffling the dataset for all the rounds within
-an `exp.run()` execution. This is not what the user typically wants. A simple workaround is to manually change the seed
-at every round and use `exp.run_once` instead:
-
-```python
-for i in range(num_rounds):
-    training_args['random_seed'] = 42 + i
-    exp.set_training_args(training_args)
-    exp.run_once()
-```
-
 #### Sub-arguments for optimizer and differential privacy
 
 In Pytorch experiments, you may include sub arguments such as `optimizer_args`
@@ -365,6 +325,66 @@ training_args = {
 In Pytorch experiments, you may include the argument `share_persistent_buffers`. When set to `True` (default), nodes will share the full `state_dict()` of the Pytorch module, which contains both the learnable parameters and the persistent buffers (defined as invariant in the network, like batchnorm’s `running_mean` and `running_var`). When set to `False`, nodes will only share learnable parameters.
 
 This argument will be ignored for scikit-learn experiments, as the notion of persistent buffers is specific to Pytorch.
+
+### Random Seed
+
+The `random_seed` argument makes an experiment reproducible: running the same script with the same seed gives the
+same results. The seed covers the built-in `random` module, `numpy.random` and `torch`.
+
+```python
+exp = Experiment(..., random_seed=42)
+
+# or, at any time
+exp.set_random_seed(42)
+
+# to read the current seed
+exp.random_seed()
+```
+
+If you don't set a seed, the experiment draws one at random from the operating system and logs it. You can always
+read it with `exp.random_seed()`, to reproduce a run afterwards.
+
+#### What the seed controls
+
+- **On the researcher**, setting the seed immediately seeds the global random state. In particular, it determines the
+  initialization of the model, which happens when the training plan is instantiated.
+- **On each node**, the seed is combined with the node ID into a seed specific to that node. A node is seeded the first
+  time it trains with a given experiment seed. Afterwards, its random state *continues* from one round to the next:
+  the random numbers it draws (data shuffling, train/test split, dropout, data augmentation, ...) do not repeat across
+  rounds, as if the node trained without interruption. To achieve this, the node saves its random state at the end of
+  each training round, together with the rest of its state (e.g. the optimizer state).
+
+!!! info "Re-creating the model does not re-seed the researcher"
+    On the researcher, the random state continues after the seed is set. If you re-create the model later, for instance
+    with `exp.set_model_args(..., keep_weights=False)` or `exp.set_training_plan_class(..., keep_weights=False)`, it is
+    initialized from the current random state, not from the seed. To initialize the new model reproducibly, set a
+    different seed just before re-creating it, e.g. `exp.set_random_seed(43)`. Note that this also re-seeds the nodes at
+    the next round they train in.
+
+!!! warning "Where to put random operations in your training plan"
+    Random operations in `init_model`, `init_optimizer`, `training_data` and `training_step` are covered by the seed.
+    Code that runs at the module level of the training plan file, or in the training plan's `__init__`, runs on the
+    node *before* it is seeded: **random operations there are not reproducible**.
+
+!!! note "Limitations"
+    - Random number generators created explicitly by your code (e.g. `numpy.random.default_rng()` or a
+      `torch.Generator`) are not controlled by the seed.
+    - The seed also seeds the GPU random number generators, but their state is not saved from one round to the next.
+      Moreover, fully reproducible results on GPU also require deterministic algorithms, see
+      [PyTorch reproducibility](https://pytorch.org/docs/stable/notes/randomness.html).
+
+#### Details
+
+The table below summarizes the behaviour in the different situations.
+
+| Situation | What happens |
+| --------- | ------------ |
+| A node trains for the first time in the experiment (first round, node joining later, node not selected in previous rounds) | The node is seeded from the experiment seed and its node ID |
+| A node is not selected for some rounds | The node resumes from the random state of the last round it trained in |
+| `exp.set_random_seed()` with a new value, between rounds | Each node is re-seeded at the next round it trains in. The researcher is re-seeded immediately. The model is **not** re-initialized |
+| `exp.set_random_seed()` with the current value | Nothing happens: all random states continue |
+| `Experiment.load_breakpoint()` | The seed and the nodes' random states of that round are restored: resuming gives the same results as the original run |
+| `Experiment.load_breakpoint()`, then `exp.set_random_seed()` with a new value | The run deliberately diverges from the original one. The experiment and nodes are reseeded |
 
 ### Aggregator
 

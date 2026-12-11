@@ -854,6 +854,7 @@ class Node:
             aggregator_args=msg.get_param("aggregator_args") or None,
             node_args=self.node_args,
             tp_security_manager=self.tp_security_manager,
+            random_seed=msg.get_param("random_seed"),
             round_number=msg.get_param("round"),
             dlp_and_loading_block_metadata=dlp_and_loading_block_metadata,
             aux_vars=msg.get_param("optim_aux_var"),

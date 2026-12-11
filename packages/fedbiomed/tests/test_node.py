@@ -57,6 +57,7 @@ train_request = TrainRequest(
     state_id=None,
     params={"x": 1},
     round=1,
+    random_seed=42,
 )
 
 secagg_request = SecaggRequest(
@@ -558,6 +559,7 @@ def test_node_parser_task_train_maps_request_to_round_arguments(
         "state_id": None,
         "secagg_arguments": secagg_arguments,
         "round": round_,
+        "random_seed": 42,
         "researcher_id": "researcher_id_1234",
         "dataset_id": "dataset_id_1234",
         "training": True,
@@ -585,6 +587,7 @@ def test_node_parser_task_train_maps_request_to_round_arguments(
         aggregator_args=None,
         node_args={},
         tp_security_manager=ANY,
+        random_seed=request_dict["random_seed"],
         round_number=round_,
         dlp_and_loading_block_metadata=None,
         aux_vars=request_dict["optim_aux_var"],

@@ -1248,6 +1248,7 @@ class TestMessage(unittest.TestCase):
                 "secagg_clipping_range": None,
             },
             round=1,
+            random_seed=42,
             aggregator_args={"aggregator_name": "fedavg"},
             optim_aux_var=None,
         )
