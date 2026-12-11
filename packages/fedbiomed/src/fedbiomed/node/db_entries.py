@@ -13,16 +13,20 @@ from typing import Any
 from sqlalchemy import JSON, CheckConstraint, Enum, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
-from fedbiomed.common.constants import DatasetTypes, ErrorNumbers
+from fedbiomed.common.constants import (
+    DatasetTypes,
+    ErrorNumbers,
+    TrainingPlanApprovalStatus,
+    TrainingPlanStatus,
+    _BaseEnum,
+)
 from fedbiomed.common.db import DatabaseEntry
 from fedbiomed.common.exceptions import FedbiomedError
 
 
-def _dataset_type() -> Enum:
-    """Column type holding a `DatasetTypes` value, checked by SQLite."""
-    return Enum(
-        *[t.value for t in DatasetTypes], native_enum=False, create_constraint=True
-    )
+def _checked_enum(values: type[_BaseEnum]) -> Enum:
+    """Column type holding a value of `values`, checked by SQLite."""
+    return Enum(*values.list(), native_enum=False, create_constraint=True)
 
 
 class DatasetEntry(DatabaseEntry):
@@ -34,7 +38,7 @@ class DatasetEntry(DatabaseEntry):
         primary_key=True, default_factory=lambda: f"dataset_{uuid.uuid4()}"
     )
     name: Mapped[str]
-    data_type: Mapped[str] = mapped_column(_dataset_type())
+    data_type: Mapped[str] = mapped_column(_checked_enum(DatasetTypes))
     tags: Mapped[list[str]] = mapped_column(JSON)
     description: Mapped[str]
     path: Mapped[str]
@@ -93,7 +97,9 @@ class DynamicDatasetEntry(DatabaseEntry):
     dtypes: Mapped[dict[str, str] | None] = mapped_column(JSON, default=None)
     name: Mapped[str | None] = mapped_column(default=None)
     tags: Mapped[list[str] | None] = mapped_column(JSON, default=None)
-    data_type: Mapped[str | None] = mapped_column(_dataset_type(), default=None)
+    data_type: Mapped[str | None] = mapped_column(
+        _checked_enum(DatasetTypes), default=None
+    )
     description: Mapped[str | None] = mapped_column(default=None)
     dataset_parameters: Mapped[dict[str, Any] | None] = mapped_column(
         JSON, default=None
@@ -107,7 +113,7 @@ class DlpEntry(DatabaseEntry):
 
     dlp_id: Mapped[str] = mapped_column(primary_key=True)
     dlp_name: Mapped[str] = mapped_column(unique=True)
-    target_dataset_type: Mapped[str] = mapped_column(_dataset_type())
+    target_dataset_type: Mapped[str] = mapped_column(_checked_enum(DatasetTypes))
     loading_blocks: Mapped[dict[str, str]] = mapped_column(JSON)
     key_paths: Mapped[dict[str, list[str]]] = mapped_column(JSON)
 
@@ -144,6 +150,38 @@ class ChannelEntry(DatabaseEntry):
     distant_node_id: Mapped[str] = mapped_column(primary_key=True)
     local_key: Mapped[bytes]
     n2n_channel_version: Mapped[str]
+
+
+class TrainingPlanEntry(DatabaseEntry):
+    """Training plan registered on the node, with its approval status.
+
+    A plan is recognised by the hash of its minified source, so two plans cannot share it.
+    """
+
+    __tablename__ = "TrainingPlans"
+    # Reads are polled by the GUI and done for each training request
+    __security_log__ = DatabaseEntry.SecurityLog.WRITES
+
+    training_plan_id: Mapped[str] = mapped_column(
+        primary_key=True, default_factory=lambda: f"training_plan_{uuid.uuid4()}"
+    )
+    name: Mapped[str] = mapped_column(unique=True)
+    description: Mapped[str]
+    hash: Mapped[str] = mapped_column(unique=True)
+    algorithm: Mapped[str]
+    # Source code of the plan
+    training_plan: Mapped[str]
+    training_plan_type: Mapped[str] = mapped_column(_checked_enum(TrainingPlanStatus))
+    training_plan_status: Mapped[str] = mapped_column(
+        _checked_enum(TrainingPlanApprovalStatus)
+    )
+    # UTC ISO-8601 strings, which compare in time order
+    date_created: Mapped[str]
+    date_modified: Mapped[str]
+    date_registered: Mapped[str]
+    date_last_action: Mapped[str | None] = mapped_column(default=None)
+    researcher_id: Mapped[str | None] = mapped_column(default=None)
+    notes: Mapped[str | None] = mapped_column(default=None)
 
 
 class NodeStateEntry(DatabaseEntry):

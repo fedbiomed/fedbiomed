@@ -11,6 +11,7 @@ from fedbiomed.node.db_entries import (
     NodeConnectionStateEntry,
     NodeProcessStateEntry,
     NodeStateEntry,
+    TrainingPlanEntry,
 )
 from sqlalchemy import delete, inspect, select
 
@@ -33,6 +34,7 @@ def database(db_path):
             NodeStateEntry,
             NodeProcessStateEntry,
             NodeConnectionStateEntry,
+            TrainingPlanEntry,
         ]
     )
     return database
@@ -137,6 +139,24 @@ def _connection_state(**kwargs):
     }
 
 
+def _training_plan(**kwargs):
+    return {
+        "training_plan_id": "training_plan_1",
+        "name": "plan",
+        "description": "d",
+        "hash": "abc",
+        "algorithm": "SHA256",
+        "training_plan": "class Plan: pass",
+        "training_plan_type": "requested",
+        "training_plan_status": "Pending",
+        "date_created": "2026-12-11T10:00:00Z",
+        "date_modified": "2026-12-11T10:00:00Z",
+        "date_registered": "2026-12-11T10:00:00Z",
+        "researcher_id": "researcher_1",
+        **kwargs,
+    }
+
+
 def _add(database, *entries):
     with database.transaction() as session:
         session.add_all(entries)
@@ -161,15 +181,21 @@ def _grandchild():
 
 
 @pytest.mark.parametrize(
-    "model, data, prefix",
+    "model, data, key, prefix",
     [
-        (DatasetEntry, _dataset(), "dataset_"),
-        (DynamicDatasetEntry, _dynamic_dataset(), "dynamic_dataset_"),
+        (DatasetEntry, _dataset(), "dataset_id", "dataset_"),
+        (DynamicDatasetEntry, _dynamic_dataset(), "dataset_id", "dynamic_dataset_"),
+        (
+            TrainingPlanEntry,
+            _training_plan(training_plan_id=None),
+            "training_plan_id",
+            "training_plan_",
+        ),
     ],
 )
-def test_dataset_id_is_generated_unless_given(model, data, prefix):
-    assert model.from_dict(data).dataset_id.startswith(prefix)
-    assert model.from_dict({**data, "dataset_id": "given"}).dataset_id == "given"
+def test_id_is_generated_unless_given(model, data, key, prefix):
+    assert getattr(model.from_dict(data), key).startswith(prefix)
+    assert getattr(model.from_dict({**data, key: "given"}), key) == "given"
 
 
 @pytest.mark.parametrize(
@@ -186,6 +212,7 @@ def test_dataset_id_is_generated_unless_given(model, data, prefix):
         (ChannelEntry, "node_2", _channel()),
         (NodeStateEntry, "node_state_1", _node_state()),
         (NodeProcessStateEntry, "node_1", _process_state()),
+        (TrainingPlanEntry, "training_plan_1", _training_plan(notes="ok")),
     ],
 )
 def test_entry_round_trip(database, model, entry_id, data):
@@ -212,10 +239,11 @@ def test_connection_states_are_numbered_in_the_order_they_are_added(database):
     [
         (NodeProcessStateEntry, _process_state()),
         (NodeConnectionStateEntry, _connection_state()),
+        (TrainingPlanEntry, _training_plan()),
     ],
-    ids=["process", "connection"],
+    ids=["process", "connection", "training plan"],
 )
-def test_node_state_tables_log_writes_only(database, monkeypatch, model, data):
+def test_tables_polled_by_the_gui_log_writes_only(database, monkeypatch, model, data):
     operations = []
     monkeypatch.setattr(
         db_mod.logger,
@@ -236,9 +264,11 @@ def test_node_state_tables_log_writes_only(database, monkeypatch, model, data):
         (DatasetEntry, _dataset(data_type="tabular")),
         (DynamicDatasetEntry, _dynamic_dataset(data_type="tabular")),
         (DlpEntry, _dlp(target_dataset_type="tabular")),
+        (TrainingPlanEntry, _training_plan(training_plan_type="default")),
+        (TrainingPlanEntry, _training_plan(training_plan_status="approved")),
     ],
 )
-def test_dataset_type_must_be_a_dataset_types_value(database, model, data):
+def test_enum_columns_accept_only_their_enum_values(database, model, data):
     with pytest.raises(FedbiomedError, match="FB634.*CHECK constraint failed"):
         _add(database, _parent(), model.from_dict(data))
 
@@ -278,6 +308,23 @@ def test_dlp_name_is_unique(database):
         FedbiomedError, match="FB634.*UNIQUE constraint failed: Dlps.dlp_name"
     ):
         _add(database, DlpEntry.from_dict(_dlp(dlp_id="dlp_2")))
+
+
+@pytest.mark.parametrize(
+    "column, other",
+    [("name", {"hash": "def"}), ("hash", {"name": "other plan"})],
+)
+def test_training_plan_name_and_hash_are_unique(database, column, other):
+    _add(database, TrainingPlanEntry.from_dict(_training_plan()))
+    with pytest.raises(
+        FedbiomedError, match=f"FB634.*UNIQUE constraint failed: TrainingPlans.{column}"
+    ):
+        _add(
+            database,
+            TrainingPlanEntry.from_dict(
+                _training_plan(training_plan_id="training_plan_2", **other)
+            ),
+        )
 
 
 def test_dataset_and_its_dlp_are_saved_in_one_transaction(database):
