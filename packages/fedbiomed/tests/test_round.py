@@ -4,7 +4,7 @@ import os
 import tempfile
 import unittest
 from typing import Any, Dict, Optional, Tuple
-from unittest.mock import MagicMock, PropertyMock, call, create_autospec, patch
+from unittest.mock import ANY, MagicMock, PropertyMock, call, create_autospec, patch
 
 import numpy as np
 import pytest
@@ -38,7 +38,14 @@ from fedbiomed.common.optimizers.declearn import (
     YogiModule,
 )
 from fedbiomed.common.optimizers.generic_optimizers import DeclearnOptimizer
+from fedbiomed.common.serializer import Serializer
 from fedbiomed.common.training_plans import BaseTrainingPlan
+from fedbiomed.common.utils import (
+    derive_seed,
+    get_random_state,
+    seed_all,
+    set_random_state,
+)
 from fedbiomed.node.node_state_manager import NodeStateFileName
 from fedbiomed.node.round import Round
 from fedbiomed.node.secagg._secagg_round import _SecaggSchemeRound
@@ -138,6 +145,7 @@ class TestRound(unittest.TestCase):
             training=True,
             node_args={},
             aggregator_args={},
+            random_seed=42,
         )
 
         params = {"path": "my/dataset/path", "dataset_id": "id_1234"}
@@ -165,6 +173,7 @@ class TestRound(unittest.TestCase):
             training=True,
             node_args={},
             aggregator_args={},
+            random_seed=42,
         )
         self.r2.dataset_entry = params
         self.r2.history_monitor = dummy_monitor
@@ -1222,9 +1231,11 @@ class TestRound(unittest.TestCase):
 
         optim_path = "path/to/folder/containing/optim/state/files"
         weights_path = "path/to/folder/containing/weight/state/files"
+        random_state_path = "path/to/folder/containing/random/state/files"
         self.state_manager_mock.return_value.generate_folder_and_create_file_name.side_effect = [
             optim_path,
             weights_path,
+            random_state_path,
         ]
         get_optim_patch.return_value = MagicMock(
             spec=DeclearnOptimizer,
@@ -1265,6 +1276,7 @@ class TestRound(unittest.TestCase):
                 "test_ratio": test_ratio,
             },
             "persistent_model_weights": {"state_path": weights_path},
+            "random_state": {"random_seed": 42, "state_path": random_state_path},
         }
 
         expected_state = copy.deepcopy(added_state)
@@ -1277,12 +1289,14 @@ class TestRound(unittest.TestCase):
                     path=optim_path,
                 ),
                 call({"w_renamed": 1}, path=weights_path),
+                call(ANY, path=random_state_path),
             ]
         )
         self.state_manager_mock.return_value.generate_folder_and_create_file_name.assert_has_calls(
             [
                 call("1234", 34, NodeStateFileName.OPTIMIZER),
                 call("1234", 34, NodeStateFileName.MODEL_WEIGHTS),
+                call("1234", 34, NodeStateFileName.RANDOM_STATE),
             ]
         )
         training_plan_mock.get_model_params.assert_called_once_with(
@@ -1340,6 +1354,10 @@ class TestRound(unittest.TestCase):
                 "test_ratio": test_ratio,
             },
             "persistent_model_weights": None,
+            "random_state": {
+                "random_seed": 42,
+                "state_path": self.state_manager_mock.return_value.generate_folder_and_create_file_name.return_value,
+            },
         }
 
         self.assertDictEqual(res, expected_state)
@@ -1550,6 +1568,50 @@ class TestRound(unittest.TestCase):
         assert result["b"] == 2  # local-only reset to initial
         assert result["c"] == 30  # persistent only, unchanged from researcher
         assert result["d"] == 40  # unchanged from researcher
+
+    def test_round_35_set_random_state(self):
+        """Tests that the random state is restored or seeded at the beginning of a round"""
+        state_manager = self.state_manager_mock.return_value
+        random_state_path = os.path.join(self.temp_dir.name, "random-state")
+
+        # a random state saved by a previous round, with experiment seed 42
+        seed_all(123)
+        saved_random_state = get_random_state()
+        Serializer.dump(saved_random_state, path=random_state_path)
+        set_random_state(saved_random_state)
+        restored_draw = np.random.rand()
+        seed_all(derive_seed(42, "test-id"))
+        seeded_draw = np.random.rand()
+
+        def draw_after_set_random_state(previous_state_id, node_state):
+            type(state_manager).previous_state_id = PropertyMock(
+                return_value=previous_state_id
+            )
+            state_manager.get.return_value = node_state
+            seed_all(0)  # move the global state elsewhere
+            self.r1._set_random_state()
+            return np.random.rand()
+
+        random_state_42 = {"random_seed": 42, "state_path": random_state_path}
+        random_state_7 = {"random_seed": 7, "state_path": random_state_path}
+
+        # no previous state (first round, or newcomer): seed from (seed, node_id)
+        self.assertEqual(draw_after_set_random_state(None, None), seeded_draw)
+        # previous state with the same seed: restore
+        self.assertEqual(
+            draw_after_set_random_state("prev", {"random_state": random_state_42}),
+            restored_draw,
+        )
+        # previous state with another seed: seed from (seed, node_id)
+        self.assertEqual(
+            draw_after_set_random_state("prev", {"random_state": random_state_7}),
+            seeded_draw,
+        )
+        # previous state without random state: seed from (seed, node_id)
+        self.assertEqual(
+            draw_after_set_random_state("prev", {"optimizer_state": None}),
+            seeded_draw,
+        )
 
 
 ########################################

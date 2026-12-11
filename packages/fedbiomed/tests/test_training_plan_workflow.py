@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import ANY, MagicMock, patch
 
 import fedbiomed
+import numpy as np
 from fedbiomed.common.exceptions import (
     FedbiomedExperimentError,
     FedbiomedTypeError,
@@ -12,6 +13,7 @@ from fedbiomed.common.training_args import TrainingArgs
 from fedbiomed.common.training_plans import (
     BaseTrainingPlan,
 )
+from fedbiomed.common.utils import get_random_state, seed_all, set_random_state
 from fedbiomed.researcher.config import config
 from fedbiomed.researcher.federated_workflows import TrainingPlanWorkflow
 from fedbiomed.researcher.federated_workflows.jobs import (
@@ -268,6 +270,7 @@ class TestTrainingPlanWorkflow(unittest.TestCase, MockRequestModule):
             training_plan_class=FakeTorchTrainingPlan,
             training_args={"num_updates": 42},
             model_args={"breakpoint-model": "args"},
+            random_seed=7,
         )
         exp.breakpoint(state={}, bkpt_number=1)
         # Test if the Serializer.dump is called once with the good arguments
@@ -302,6 +305,7 @@ class TestTrainingPlanWorkflow(unittest.TestCase, MockRequestModule):
                 "training_args": TrainingArgs(
                     {"num_updates": 42}, only_required=False
                 ).dict(),
+                "random_seed": 7,
             },
             1,
         )
@@ -332,6 +336,7 @@ class TestTrainingPlanWorkflow(unittest.TestCase, MockRequestModule):
                 "training_plan_class_name": "FakeTorchTrainingPlan",
                 "training_plan_path": "some-path",
                 "model_weights_path": model_weights_path,
+                "random_seed": 7,
             },
             "some-exp-tempo-id",
         )
@@ -342,6 +347,7 @@ class TestTrainingPlanWorkflow(unittest.TestCase, MockRequestModule):
         self.assertEqual(exp.training_plan_class(), FakeTorchTrainingPlan)
         self.assertIsInstance(exp.training_plan(), FakeTorchTrainingPlan)
         self.assertDictEqual(exp.model_args(), {"breakpoint-model": "args"})
+        self.assertEqual(exp.random_seed(), 7)
         self.assertDictEqual(
             exp.training_args(),
             TrainingArgs({"num_updates": 42}, only_required=False).dict(),
@@ -450,6 +456,27 @@ class TestTrainingPlanWorkflow(unittest.TestCase, MockRequestModule):
         with self.assertRaises(FedbiomedExperimentError):
             with exp._keep_weights(True):
                 dummy_yield()
+
+    def test_training_plan_workflow_14_set_random_seed(self):
+        """Tests setting the experiment random seed"""
+        # constructor sets the seed, or draws one from OS entropy
+        exp = TrainingPlanWorkflow(random_seed=42)
+        self.assertEqual(exp.random_seed(), 42)
+        drawn_seed = TrainingPlanWorkflow().random_seed()
+        self.assertTrue(0 <= drawn_seed < 2**32)
+
+        # a new seed reseeds the researcher global random state
+        self.assertEqual(exp.set_random_seed(5), 5)
+        value = np.random.rand()
+        seed_all(5)
+        self.assertEqual(value, np.random.rand())
+
+        # setting the current seed is a no-op: the random state continues
+        state = get_random_state()
+        exp.set_random_seed(5)
+        value = np.random.rand()
+        set_random_state(state)
+        self.assertEqual(value, np.random.rand())
 
 
 if __name__ == "__main__":  # pragma: no cover
