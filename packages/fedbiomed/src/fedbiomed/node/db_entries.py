@@ -191,8 +191,6 @@ class TrainingPlanEntry(DatabaseEntry):
         _checked_enum(TrainingPlanApprovalStatus)
     )
     # UTC ISO-8601 strings, which compare in time order
-    date_created: Mapped[str]
-    date_modified: Mapped[str]
     date_registered: Mapped[str]
     date_last_action: Mapped[str | None] = mapped_column(default=None)
     researcher_id: Mapped[str | None] = mapped_column(default=None)

@@ -152,8 +152,6 @@ def _training_plan(**kwargs):
         "training_plan": "class Plan: pass",
         "training_plan_type": "requested",
         "training_plan_status": "Pending",
-        "date_created": "2026-12-11T10:00:00Z",
-        "date_modified": "2026-12-11T10:00:00Z",
         "date_registered": "2026-12-11T10:00:00Z",
         "researcher_id": "researcher_1",
         **kwargs,
