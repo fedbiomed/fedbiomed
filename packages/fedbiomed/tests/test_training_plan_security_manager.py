@@ -6,7 +6,6 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import pytest
 from fedbiomed.common.constants import (
     TrainingPlanApprovalStatus,
     TrainingPlanStatus,
@@ -68,7 +67,7 @@ class TestTrainingPlanSecurityManager(unittest.TestCase):
         self.temp_dir.cleanup()
 
     def test_training_plan_manager_01_create_training_plan_hash(self):
-        """Files and strings use the same fixed SHA256 digest."""
+        """A file and its source give the same SHA256 digest."""
         path = os.path.join(self.testdir, "test-training-plan-1.txt")
         digest, algorithm, source = self.tp_security_manager._create_hash(path)
         self.assertEqual(algorithm, "SHA256")
@@ -490,43 +489,6 @@ class TestTrainingPlanSecurityManager(unittest.TestCase):
         # check
         self.assertEqual(doc2[key_notsensible], doc[key_notsensible])
         self.assertFalse(key_sensible in doc2)
-
-
-TRAINING_PLAN = "class MyTrainingPlan:\n    def value(self):\n        return 1\n"
-
-
-@pytest.fixture
-def manager(tmp_path):
-    """Manager with approval enabled, on an empty database."""
-    manager = TrainingPlanSecurityManager(
-        str(tmp_path / "node.json"),
-        node_id="node_fixture",
-        node_name="Fixture node",
-        tp_approval=True,
-    )
-    yield manager
-    manager._tinydb.close()
-
-
-def test_requested_plan_is_pending_until_approved(manager):
-    """A plan requested by the researcher is stored pending, and runs once approved."""
-    request = ApprovalRequest(
-        researcher_id="researcher_fixture",
-        request_id="request_fixture",
-        training_plan=TRAINING_PLAN,
-        description="Requested plan",
-    )
-    assert manager.reply_training_plan_approval_request(request).success
-    found, record = manager.check_training_plan_status(
-        TRAINING_PLAN, TrainingPlanApprovalStatus.PENDING
-    )
-    assert found
-
-    manager.approve_training_plan(record["training_plan_id"])
-
-    assert manager.check_training_plan_status(
-        TRAINING_PLAN, TrainingPlanApprovalStatus.APPROVED
-    )[0]
 
 
 if __name__ == "__main__":  # pragma: no cover

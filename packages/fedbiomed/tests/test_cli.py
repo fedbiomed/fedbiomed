@@ -614,9 +614,9 @@ def test_training_plan_action_warns_when_no_plan_applies(mocker, action, warning
     manager.delete_training_plan.assert_not_called()
 
 
-@pytest.mark.parametrize("id", [None, "tp-2"], ids=["interactive", "by_id"])
-def test_delete_training_plan_deletes_the_chosen_plan(mocker, monkeypatch, id):
-    """Every plan the manager lists can be chosen, from the menu or by its ID."""
+@pytest.mark.parametrize("plan_id", [None, "tp-2"], ids=["interactive", "by_id"])
+def test_delete_training_plan_deletes_the_chosen_plan(mocker, monkeypatch, plan_id):
+    """The plan chosen from the menu, or given by its ID, is deleted."""
     mocker.patch("fedbiomed.node.cli_utils._training_plan_management.logger")
     monkeypatch.setattr("builtins.input", lambda _prompt="": "2")
     manager = MagicMock()
@@ -630,7 +630,7 @@ def test_delete_training_plan_deletes_the_chosen_plan(mocker, monkeypatch, id):
         for i, plan_type in enumerate(["registered", "requested"], 1)
     ]
 
-    delete_training_plan(manager, id=id)
+    delete_training_plan(manager, id=plan_id)
 
     manager.delete_training_plan.assert_called_once_with("tp-2")
 

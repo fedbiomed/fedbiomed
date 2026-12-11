@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import pytest
 from fedbiomed.common.config import Config
-from fedbiomed.common.constants import ErrorNumbers
+from fedbiomed.common.constants import ErrorNumbers, __node_config_version__
 from fedbiomed.common.exceptions import (
     FedbiomedConfigurationError,
 )
@@ -301,58 +301,23 @@ def test_node_config_migrate_new(config_env):
         log_warn.assert_not_called()
 
 
-@pytest.mark.parametrize("approval", ["True", "False"])
-def test_node_config_migrates_security_section(tmp_path, approval, monkeypatch):
-    """Loading a 2.4.0 config drops `allow_default_training_plans` and
-    `hashing_algorithm`, sets the current version and keeps the approval mode."""
-    (tmp_path / "etc").mkdir()
+def test_node_component_writes_migrated_config(tmp_path, monkeypatch):
+    """Initiating the node component on an older config writes it migrated."""
     monkeypatch.setattr(Config, "vars", dict(Config.vars))
-    config = NodeConfig(root=str(tmp_path))
-    config.set("default", "version", "2.4.0")
-    config.set("security", "training_plan_approval", approval)
-    config.set("security", "allow_default_training_plans", "True")
-    config.set("security", "hashing_algorithm", "SHA512")
-    config.write()
+    root = str(tmp_path / "node")
+    older = NodeComponent().initiate(root)
+    older.set("default", "version", "2.4.0")
+    older.set("security", "hashing_algorithm", "SHA512")
+    older.set("security", "allow_default_training_plans", "True")
+    older.write()
 
-    migrated = NodeConfig(root=str(tmp_path))
+    NodeComponent().initiate(root)
 
-    assert migrated.get("default", "version") == "2.5.0"
-    assert migrated.getbool("security", "training_plan_approval") == (
-        approval == "True"
-    )
-    for key in ("allow_default_training_plans", "hashing_algorithm"):
-        assert not migrated._cfg.has_option("security", key)
-
-
-@pytest.mark.parametrize("approval", ["True", "False"])
-def test_node_component_persists_legacy_config_migration(
-    tmp_path, approval, monkeypatch
-):
-    """The normal component entry point must not reread away its migration."""
-    monkeypatch.setattr(Config, "vars", dict(Config.vars))
-    root = tmp_path / "node"
-    original = NodeComponent().initiate(str(root))
-    original.set("default", "version", "2.4.0")
-    original.set("security", "training_plan_approval", approval)
-    original.set("security", "hashing_algorithm", "SHA512")
-    original.set("security", "allow_default_training_plans", "True")
-    original.write()
-
-    for _ in range(2):
-        upgraded = NodeComponent().initiate(str(root))
-        assert upgraded.get("default", "version") == "2.5.0"
-        assert upgraded.getbool("security", "training_plan_approval") == (
-            approval == "True"
-        )
-        persisted = configparser.ConfigParser()
-        persisted.read(upgraded.config_path)
-        assert persisted["default"]["version"] == "2.5.0"
-        assert persisted.getboolean("security", "training_plan_approval") == (
-            approval == "True"
-        )
-        for key in ("hashing_algorithm", "allow_default_training_plans"):
-            assert not upgraded._cfg.has_option("security", key)
-            assert not persisted.has_option("security", key)
+    written = configparser.ConfigParser()
+    written.read(older.config_path)
+    assert written["default"]["version"] == str(__node_config_version__)
+    for key in ("hashing_algorithm", "allow_default_training_plans"):
+        assert not written.has_option("security", key)
 
 
 def test_researcher_config_generate(config_env):

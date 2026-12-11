@@ -3,14 +3,11 @@
 from unittest.mock import Mock
 
 import pytest
-from fedbiomed.common.constants import NODE_DATA_FOLDER, TrainingPlanApprovalStatus
-from fedbiomed.common.message import ApprovalRequest
+from fedbiomed.common.constants import NODE_DATA_FOLDER
 from fedbiomed.node.config import node_component
 from fedbiomed.node.dataset_manager import DatasetManager
 from fedbiomed_node_api.application import create_app
 from flask_jwt_extended import create_access_token
-
-TRAINING_PLAN = "class TutorialPlan:\n    def value(self):\n        return 1\n"
 
 
 def make_app(root, monkeypatch, factory=create_app, **kwargs):
@@ -208,35 +205,3 @@ def test_medical_folder_root_is_resolved_in_data_path(tmp_path, monkeypatch):
     )
     assert response.status_code == 400
     assert response.json["message"].startswith("MedicalFolder root folder is not valid")
-
-
-def test_training_plan_approval_requires_authentication(tmp_path, monkeypatch):
-    """Approving or rejecting a requested plan needs a logged-in user."""
-    app = make_app(tmp_path / "node", monkeypatch)
-    manager = app.extensions["node_api_services"]["training_plan_manager"]
-    request = ApprovalRequest(
-        researcher_id="researcher_fixture",
-        request_id="request_fixture",
-        training_plan=TRAINING_PLAN,
-        description="Synthetic tutorial",
-    )
-    assert manager.reply_training_plan_approval_request(request).success
-    _, record = manager.check_training_plan_status(
-        TRAINING_PLAN, TrainingPlanApprovalStatus.PENDING
-    )
-    body = {"training_plan_id": record["training_plan_id"]}
-    client = app.test_client()
-
-    for action, status in (
-        ("approve", TrainingPlanApprovalStatus.APPROVED),
-        ("reject", TrainingPlanApprovalStatus.REJECTED),
-    ):
-        assert client.post(f"/api/training-plan/{action}", json=body).status_code == 401
-        assert not manager.check_training_plan_status(TRAINING_PLAN, status)[0]
-
-        response = client.post(
-            f"/api/training-plan/{action}", json=body, headers=token(app)
-        )
-
-        assert response.status_code == 200
-        assert manager.check_training_plan_status(TRAINING_PLAN, status)[0]

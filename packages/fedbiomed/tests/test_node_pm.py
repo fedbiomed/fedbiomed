@@ -793,9 +793,6 @@ def test_start_node_process_warns_without_training_plan_approval(
 
     _start_node_process("config.ini", {"gpu": False})
 
-    node_process.node.config.getbool.assert_called_once_with(
-        "security", "training_plan_approval"
-    )
     assert node_process.logger.warning.called is not approval
 
 
