@@ -38,6 +38,8 @@ class TrainingPlanSecurityManager:
     """
 
     _HASHING_ALGORITHM = "SHA256"
+    # Left out of the training plans given to the GUI and CLI, for security reasons
+    _HIDDEN_FIELDS = ("hash", "date_created", "date_modified")
     # Tables this manager owns; the only ones it reads or writes
     MODELS = (TrainingPlanEntry,)
 
@@ -63,8 +65,6 @@ class TrainingPlanSecurityManager:
         self._tp_approval = tp_approval
         self._database = get_database(db)
         self._database.create_tables(self.MODELS)
-
-        self._tags_to_remove = ["hash", "date_modified", "date_created"]
 
     @staticmethod
     def _utc_iso(timestamp: Optional[float] = None) -> str:
@@ -274,23 +274,19 @@ class TrainingPlanSecurityManager:
     def get_training_plan_from_database(
         self, training_plan: str
     ) -> Union[Dict[str, Any], None]:
-        """Gets training plan from database, by its hash
-
-        !!! info "Training plan file MUST be a *.txt file."
+        """Gets training plan from database, by the hash of its code
 
         Args:
             training_plan: training plan source code, in order to compute its hash.
 
         Returns:
-            Training plan entry found in the dataset if query in database succeed. Otherwise, returns
-            None.
+            Training plan entry with this code, or None.
 
         Raises:
-            FedbiomedTrainingPlanSecurityManagerError: bad argument type
+            FedbiomedTrainingPlanSecurityManagerError: the code cannot be hashed
         """
 
-        req_training_plan_hash, *_ = self._create_hash(training_plan, from_string=True)
-        return self._find(TrainingPlanEntry.hash == req_training_plan_hash)
+        return self.check_training_plan_status(training_plan, None)[1]
 
     def get_training_plan_by_id(
         self, training_plan_id: str, secure: bool = True
@@ -313,7 +309,7 @@ class TrainingPlanSecurityManager:
         )
 
         if training_plan and secure:
-            self._remove_sensible_keys_from_request(training_plan)
+            self._hide_fields(training_plan)
 
         return training_plan
 
@@ -483,7 +479,7 @@ class TrainingPlanSecurityManager:
 
         return TrainingPlanStatusReply(**reply)
 
-    def update_training_plan_hash(self, training_plan_id: str, path: str) -> bool:
+    def update_training_plan_hash(self, training_plan_id: str, path: str) -> None:
         """Updates an existing training plan entry in training plan database.
 
         The training plan entry to update is indicated by its `training_plan_id`
@@ -492,9 +488,6 @@ class TrainingPlanSecurityManager:
         Args:
             training_plan_id: id of the training plan to update
             path: path where new training plan file is stored
-
-        Returns:
-            Currently always returns True.
 
         Raises:
             FedbiomedTrainingPlanSecurityManagerError: training plan not in database
@@ -520,14 +513,12 @@ class TrainingPlanSecurityManager:
             training_plan.date_last_action = now
             training_plan.training_plan = source
 
-        return True
-
     def _update_training_plan_status(
         self,
         training_plan_id: str,
         training_plan_status: TrainingPlanApprovalStatus,
         notes: Union[str, None] = None,
-    ) -> bool:
+    ) -> None:
         """Updates training plan entry ([`training_plan_status`] field) for a given [`training_plan_id`] in the database
 
         Args:
@@ -535,9 +526,6 @@ class TrainingPlanSecurityManager:
             training_plan_status: new training plan status {approved, rejected, pending}
             notes: additional notes to enter into the database, explaining why training plan
                 has been approved or rejected for instance. Defaults to None.
-
-        Returns:
-            True: currently always returns True
 
         Raises:
             FedbiomedTrainingPlanSecurityManagerError: training plan not in database
@@ -564,48 +552,38 @@ class TrainingPlanSecurityManager:
                 f" training plan {training_plan_id} has already the following training plan status "
                 f"{training_plan_status.value}"
             )
-            return True
-
-        logger.info(
-            f"Training plan {training_plan_id} status changed to {training_plan_status.value} !"
-        )
-        return True
+        else:
+            logger.info(
+                f"Training plan {training_plan_id} status changed to {training_plan_status.value} !"
+            )
 
     def approve_training_plan(
         self, training_plan_id: str, extra_notes: Union[str, None] = None
-    ) -> bool:
+    ) -> None:
         """Approves a training plan stored into the database given its [`training_plan_id`]
 
         Args:
             training_plan_id: id of the training plan.
             extra_notes: notes detailing why training plan has been approved. Defaults to None.
-
-        Returns:
-            Currently always returns True
         """
-        res = self._update_training_plan_status(
+        self._update_training_plan_status(
             training_plan_id, TrainingPlanApprovalStatus.APPROVED, extra_notes
         )
-        return res
 
     def reject_training_plan(
         self, training_plan_id: str, extra_notes: Union[str, None] = None
-    ) -> bool:
+    ) -> None:
         """Rejects a training plan stored into the database given its [`training_plan_id`]
 
         Args:
             training_plan_id: id of the training plan.
             extra_notes: notes detailing why training plan has been rejected. Defaults to None.
-
-        Returns:
-            Currently always returns True
         """
-        res = self._update_training_plan_status(
+        self._update_training_plan_status(
             training_plan_id, TrainingPlanApprovalStatus.REJECTED, extra_notes
         )
-        return res
 
-    def delete_training_plan(self, training_plan_id: str) -> bool:
+    def delete_training_plan(self, training_plan_id: str) -> None:
         """Removes training plan file from database.
 
         Only removes `registered` and `requested` type of training plans from the database.
@@ -613,9 +591,6 @@ class TrainingPlanSecurityManager:
 
         Args:
             training_plan_id: The id of the registered training plan.
-
-        Returns:
-            Currently always returns True.
 
         Raises:
             FedbiomedTrainingPlanSecurityManagerError: training plan not in database
@@ -631,8 +606,6 @@ class TrainingPlanSecurityManager:
                 )
 
             session.delete(training_plan)
-
-        return True
 
     def list_training_plans(
         self,
@@ -689,7 +662,7 @@ class TrainingPlanSecurityManager:
                 query = query.where(false())
 
         if sort_by is not None:
-            if sort_by in columns and sort_by not in self._tags_to_remove:
+            if sort_by in columns and sort_by not in self._HIDDEN_FIELDS:
                 query = query.order_by(columns[sort_by].nulls_last())
             else:
                 logger.warning(f"Field {sort_by} is not available in dataset")
@@ -697,9 +670,8 @@ class TrainingPlanSecurityManager:
         with self._database.transaction() as session:
             training_plans = [entry.to_dict() for entry in session.scalars(query)]
 
-        # Drop some keys for security reasons
         for doc in training_plans:
-            self._remove_sensible_keys_from_request(doc)
+            self._hide_fields(doc)
 
         if verbose:
             print(
@@ -714,9 +686,8 @@ class TrainingPlanSecurityManager:
 
         return training_plans
 
-    def _remove_sensible_keys_from_request(self, doc: Dict[str, Any]):
-        # Drop some keys for security reasons
-
-        for tag_to_remove in self._tags_to_remove:
-            if tag_to_remove in doc:
-                doc.pop(tag_to_remove)
+    @classmethod
+    def _hide_fields(cls, doc: Dict[str, Any]) -> None:
+        """Removes `_HIDDEN_FIELDS` from a training plan."""
+        for field in cls._HIDDEN_FIELDS:
+            doc.pop(field, None)

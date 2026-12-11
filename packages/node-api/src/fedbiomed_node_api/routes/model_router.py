@@ -78,7 +78,7 @@ def approve_training_plan():
     if training_plan_id is None:
         return error("missing training_plan_id"), 400
     try:
-        _ = training_plan_manager.approve_training_plan(
+        training_plan_manager.approve_training_plan(
             training_plan_id, training_plan_note
         )
     except FedbiomedTrainingPlanSecurityManagerError as fed_err:
@@ -113,7 +113,7 @@ def reject_training_plan():
     if training_plan_id is None:
         return error("missing training_plan_id"), 400
     try:
-        _ = training_plan_manager.reject_training_plan(
+        training_plan_manager.reject_training_plan(
             training_plan_id, extra_notes=training_plan_note
         )
     except FedbiomedTrainingPlanSecurityManagerError as fed_err:
@@ -145,7 +145,7 @@ def delete_training_plan():
     if training_plan_id is None:
         return error("missing training_plan_id"), 400
     try:
-        _ = training_plan_manager.delete_training_plan(training_plan_id)
+        training_plan_manager.delete_training_plan(training_plan_id)
     except FedbiomedTrainingPlanSecurityManagerError as fed_err:
         return error(str(fed_err)), 400
     return success(f"training_plan {training_plan_id} has been deleted"), 200

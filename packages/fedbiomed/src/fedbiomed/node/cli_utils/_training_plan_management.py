@@ -110,15 +110,12 @@ def update_training_plan(tp_security_manager: TrainingPlanSecurityManager):
 def approve_training_plan(
     tp_security_manager: TrainingPlanSecurityManager,
     id: Optional[str] = None,
-    *,
-    sort_by_date: bool = True,
 ) -> None:
     """Approves a given training plan that has either Pending or Rejected status
 
     Args:
         tp_security_manager: Object for managing the training plan approval
         id: unique if of the training plan to be approved. Providing an id will trigger non-interactive approval.
-        sort_by_date: whether to sort by last modification date. Defaults to True.
     """
 
     def approve(training_plan_id):
@@ -133,13 +130,9 @@ def approve_training_plan(
     if id:
         return approve(id)
 
-    if sort_by_date:
-        sort_by = "date_modified"
-    else:
-        sort_by = None
-
+    # Oldest requests first
     non_approved_training_plans = tp_security_manager.list_training_plans(
-        sort_by=sort_by,
+        sort_by="date_registered",
         select_status=[
             TrainingPlanApprovalStatus.PENDING,
             TrainingPlanApprovalStatus.REJECTED,
