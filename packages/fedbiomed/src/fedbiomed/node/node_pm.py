@@ -23,7 +23,11 @@ from fedbiomed.common.db import get_database
 from fedbiomed.common.exceptions import FedbiomedError
 from fedbiomed.common.logger import DEFAULT_APPLICATION_LOG_FILE, logger
 from fedbiomed.node.config import NodeConfig
-from fedbiomed.node.db_entries import NodeConnectionStateEntry, NodeProcessStateEntry
+from fedbiomed.node.db_entries import (
+    NodeConnectionStateEntry,
+    NodeProcessStateEntry,
+    utc_iso,
+)
 from fedbiomed.node.node import Node
 from fedbiomed.transport.client import ClientStatus
 
@@ -33,12 +37,6 @@ DEFAULT_NODE_ARGS = {
     "gpu_only": False,
     "debug": False,
 }
-
-
-def _utc_now(ago: timedelta = timedelta()) -> str:
-    """Return the current UTC time, minus `ago`, as an ISO-8601 string."""
-    moment = datetime.now(timezone.utc) - ago
-    return moment.replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def _node_signal_trigger_term() -> None:
@@ -251,7 +249,7 @@ class NodeProcessManager:
             actor: Optional user/source metadata for process state attribution.
             reason: Optional reason for starting the process.
         """
-        now = _utc_now()
+        now = utc_iso()
         try:
             with self._database.transaction() as session:
                 session.merge(
@@ -295,7 +293,7 @@ class NodeProcessManager:
             actor: Optional user/source metadata for process state attribution.
             exit_code: Optional exit code of the process.
         """
-        now = _utc_now()
+        now = utc_iso()
         entry.state = state.value
         entry.action = action
         entry.reason = reason
@@ -597,7 +595,7 @@ class NodeConnectionStateManager:
             refresh_interval: Minimum delay between two refreshes of `updated_at`
                 while the state repeats itself.
         """
-        now = _utc_now()
+        now = utc_iso()
         try:
             with self._database.transaction() as session:
                 latest = session.scalars(
@@ -615,7 +613,9 @@ class NodeConnectionStateManager:
                     # instants do. A refresh interval keeps "last observed" meaningful
                     # while a researcher down for a day costs a few writes an hour, not
                     # one every retry.
-                    if latest.updated_at < _utc_now(ago=refresh_interval):
+                    if latest.updated_at < utc_iso(
+                        datetime.now(timezone.utc) - refresh_interval
+                    ):
                         latest.updated_at = now
                     return
 
@@ -645,7 +645,7 @@ class NodeConnectionStateManager:
                 session.execute(
                     delete(NodeConnectionStateEntry).where(
                         NodeConnectionStateEntry.updated_at
-                        < _utc_now(ago=timedelta(days=30))
+                        < utc_iso(datetime.now(timezone.utc) - timedelta(days=30))
                     )
                 )
         except Exception as e:

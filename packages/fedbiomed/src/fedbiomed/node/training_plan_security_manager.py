@@ -5,7 +5,6 @@
 
 import hashlib
 import os
-import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -28,7 +27,7 @@ from fedbiomed.common.message import (
     TrainingPlanStatusReply,
     TrainingPlanStatusRequest,
 )
-from fedbiomed.node.db_entries import TrainingPlanEntry
+from fedbiomed.node.db_entries import TrainingPlanEntry, utc_iso
 
 
 class TrainingPlanSecurityManager:
@@ -67,12 +66,12 @@ class TrainingPlanSecurityManager:
         self._database.create_tables(self.MODELS)
 
     @staticmethod
-    def _utc_iso(timestamp: Optional[float] = None) -> str:
-        """UTC ISO-8601 string of `timestamp`, or of now."""
-        moment = datetime.fromtimestamp(
-            time.time() if timestamp is None else timestamp, timezone.utc
+    def _file_dates(path: str) -> Tuple[str, str]:
+        """Creation and modification dates of the file at `path`."""
+        return (
+            utc_iso(datetime.fromtimestamp(os.path.getctime(path), timezone.utc)),
+            utc_iso(datetime.fromtimestamp(os.path.getmtime(path), timezone.utc)),
         )
-        return moment.replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
     def _create_hash(self, source: str, from_string: bool = False):
         """Creates hash with given training plan
@@ -182,7 +181,8 @@ class TrainingPlanSecurityManager:
             )
 
         training_plan_hash, algorithm, source = self._create_hash(path)
-        now = self._utc_iso()
+        date_created, date_modified = self._file_dates(path)
+        now = utc_iso()
         entry = TrainingPlanEntry.from_dict(
             dict(
                 training_plan_id=training_plan_id,
@@ -194,8 +194,8 @@ class TrainingPlanSecurityManager:
                 training_plan_status=TrainingPlanApprovalStatus.APPROVED.value,
                 algorithm=algorithm,
                 researcher_id=researcher_id,
-                date_created=self._utc_iso(os.path.getctime(path)),
-                date_modified=self._utc_iso(os.path.getmtime(path)),
+                date_created=date_created,
+                date_modified=date_modified,
                 date_registered=now,
                 date_last_action=now,
             )
@@ -348,7 +348,7 @@ class TrainingPlanSecurityManager:
 
             return ApprovalReply(**reply)
 
-        now = self._utc_iso()
+        now = utc_iso()
         try:
             # Checks and adds the training plan in one transaction
             with self._database.transaction() as session:
@@ -495,9 +495,8 @@ class TrainingPlanSecurityManager:
         """
 
         hash_, algorithm, source = self._create_hash(path)
-        date_modified = self._utc_iso(os.path.getmtime(path))
-        date_created = self._utc_iso(os.path.getctime(path))
-        now = self._utc_iso()
+        date_created, date_modified = self._file_dates(path)
+        now = utc_iso()
 
         with self._database.transaction() as session:
             training_plan = session.get(TrainingPlanEntry, training_plan_id)
@@ -531,7 +530,7 @@ class TrainingPlanSecurityManager:
             FedbiomedTrainingPlanSecurityManagerError: training plan not in database
         """
 
-        now = self._utc_iso()
+        now = utc_iso()
         with self._database.transaction() as session:
             training_plan = session.get(TrainingPlanEntry, training_plan_id)
 
