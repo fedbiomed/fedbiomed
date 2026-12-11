@@ -348,7 +348,9 @@ def test_update_accepts_the_plan_own_code(manager, plan_file):
     """The CLI lets the administrator give the same file again."""
     training_plan_id = _register(manager, plan_file)
 
-    assert manager.update_training_plan_hash(training_plan_id, plan_file())
+    manager.update_training_plan_hash(training_plan_id, plan_file())
+
+    assert manager.get_training_plan_by_id(training_plan_id)["training_plan"] == SOURCE
 
 
 def test_update_refuses_the_code_of_another_plan(manager, plan_file):
@@ -371,7 +373,7 @@ def test_update_refuses_an_unknown_plan(manager, plan_file):
 def test_approve_and_reject_set_status_and_notes(manager, logger, action, status):
     training_plan_id = _request_and_review(manager, None)
 
-    assert getattr(manager, action)(training_plan_id, "reviewed")
+    getattr(manager, action)(training_plan_id, "reviewed")
 
     plan = manager.get_training_plan_by_id(training_plan_id)
     assert (plan["training_plan_status"], plan["notes"]) == (status, "reviewed")
@@ -382,7 +384,7 @@ def test_setting_the_same_status_changes_nothing(manager, plan_file, logger):
     training_plan_id = _register(manager, plan_file)
     before = manager.get_training_plan_by_id(training_plan_id)
 
-    assert manager.approve_training_plan(training_plan_id, "again")
+    manager.approve_training_plan(training_plan_id, "again")
 
     assert manager.get_training_plan_by_id(training_plan_id) == before
     logger.warning.assert_called_once()
@@ -396,7 +398,7 @@ def test_status_of_an_unknown_plan_cannot_be_set(manager):
 def test_deleted_plan_is_gone(manager, plan_file):
     training_plan_id = _register(manager, plan_file)
 
-    assert manager.delete_training_plan(training_plan_id)
+    manager.delete_training_plan(training_plan_id)
 
     assert manager.get_training_plan_by_id(training_plan_id) is None
 

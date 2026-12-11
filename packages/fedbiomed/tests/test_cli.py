@@ -651,6 +651,7 @@ def test_approve_training_plan_lists_plans_never_acted_on(mocker, monkeypatch):
 
     approve_training_plan(manager)
 
+    assert manager.list_training_plans.call_args.kwargs["sort_by"] == "date_registered"
     manager.approve_training_plan.assert_called_once_with("tp-1")
 
 
