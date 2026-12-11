@@ -835,7 +835,8 @@ class Round:
         Restores the random state saved at the end of the previous `Round`, if it was
         produced with the same experiment random seed. Otherwise (first `Round` of this node,
         new experiment random seed, or no random state saved), seeds the node with a seed
-        derived from the experiment random seed and the node ID.
+        derived from the experiment random seed and the node ID. If the saved random state
+        cannot be restored (e.g. missing or corrupted file), also seeds the node, with a warning.
         """
         random_state_entry = None
         previous_state_id = self._node_state_manager.previous_state_id
@@ -843,14 +844,25 @@ class Round:
             state = self._node_state_manager.get(self.experiment_id, previous_state_id)
             random_state_entry = state.get("random_state")
 
+        restored = False
         if (
             random_state_entry is not None
             and random_state_entry["random_seed"] == self._random_seed
         ):
-            random_state = Serializer.load(random_state_entry["state_path"])
-            utils.set_random_state(random_state)
-            logger.debug(f"Random state restored from state {previous_state_id}")
-        else:
+            try:
+                random_state = Serializer.load(random_state_entry["state_path"])
+                utils.set_random_state(random_state)
+                restored = True
+                logger.debug(f"Random state restored from state {previous_state_id}")
+            except Exception as err:
+                logger.warning(
+                    f"Restoring random state from state {previous_state_id} failed. "
+                    "Seeding again from experiment seed: results will differ from an "
+                    "uninterrupted run."
+                )
+                logger.debug(f"Error detail {repr(err)}")
+
+        if not restored:
             utils.seed_all(utils.derive_seed(self._random_seed, self._node_id))
             logger.debug(
                 f"Random state seeded from experiment seed {self._random_seed}"

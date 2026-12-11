@@ -1613,6 +1613,18 @@ class TestRound(unittest.TestCase):
             seeded_draw,
         )
 
+        # same seed, but random state file missing or corrupted: seed from (seed, node_id)
+        missing_path = os.path.join(self.temp_dir.name, "missing-random-state")
+        corrupted_path = os.path.join(self.temp_dir.name, "corrupted-random-state")
+        with open(corrupted_path, "wb") as f:
+            f.write(b"not a random state")
+        for path in (missing_path, corrupted_path):
+            random_state_bad = {"random_seed": 42, "state_path": path}
+            self.assertEqual(
+                draw_after_set_random_state("prev", {"random_state": random_state_bad}),
+                seeded_draw,
+            )
+
 
 ########################################
 ###### ADDING NEW TESTS IN PYTEST ######
