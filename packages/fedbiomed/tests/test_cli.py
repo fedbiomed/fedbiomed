@@ -25,6 +25,7 @@ from fedbiomed.node.cli_utils._medical_folder_dataset import (
     get_map_modalities2folders_from_cli,
 )
 from fedbiomed.node.cli_utils._training_plan_management import (
+    approve_training_plan,
     delete_training_plan,
     update_training_plan,
 )
@@ -633,6 +634,25 @@ def test_delete_training_plan_deletes_the_chosen_plan(mocker, monkeypatch, plan_
     delete_training_plan(manager, id=plan_id)
 
     manager.delete_training_plan.assert_called_once_with("tp-2")
+
+
+def test_approve_training_plan_lists_plans_never_acted_on(mocker, monkeypatch):
+    """A requested plan has no last action date until it is approved or rejected."""
+    mocker.patch("fedbiomed.node.cli_utils._training_plan_management.logger")
+    monkeypatch.setattr("builtins.input", lambda _prompt="": "1")
+    manager = MagicMock()
+    manager.list_training_plans.return_value = [
+        {
+            "name": "plan-1",
+            "training_plan_id": "tp-1",
+            "training_plan_status": "Pending",
+        }
+    ]
+
+    approve_training_plan(manager)
+
+    assert manager.list_training_plans.call_args.kwargs["sort_by"] == "date_registered"
+    manager.approve_training_plan.assert_called_once_with("tp-1")
 
 
 @pytest.fixture

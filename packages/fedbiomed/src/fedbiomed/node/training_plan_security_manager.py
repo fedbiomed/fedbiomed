@@ -4,22 +4,19 @@
 """Manages training plan approval for a node."""
 
 import hashlib
-import os
-import re
 import uuid
-from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple, Union, cast
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from python_minifier import minify
+from sqlalchemy import false, select
 from tabulate import tabulate
-from tinydb import Query, TinyDB
 
 from fedbiomed.common.constants import (
     ErrorNumbers,
     TrainingPlanApprovalStatus,
     TrainingPlanStatus,
 )
-from fedbiomed.common.db import DBTable
+from fedbiomed.common.db import get_database
 from fedbiomed.common.exceptions import FedbiomedTrainingPlanSecurityManagerError
 from fedbiomed.common.logger import logger
 from fedbiomed.common.message import (
@@ -28,12 +25,20 @@ from fedbiomed.common.message import (
     TrainingPlanStatusReply,
     TrainingPlanStatusRequest,
 )
+from fedbiomed.node.db_entries import TrainingPlanEntry, utc_iso
 
 
 class TrainingPlanSecurityManager:
-    """Manages training plan approval for a node."""
+    """Manages training plan approval for a node.
+
+    Each database access runs in one transaction of the node's database.
+    """
 
     _HASHING_ALGORITHM = "SHA256"
+    # Left out of the training plans given to the GUI and CLI, for security reasons
+    _HIDDEN_FIELDS = ("hash",)
+    # Tables this manager owns; the only ones it reads or writes
+    MODELS = (TrainingPlanEntry,)
 
     def __init__(
         self,
@@ -42,14 +47,12 @@ class TrainingPlanSecurityManager:
         node_name: str,
         tp_approval: bool = False,
     ) -> None:
-        """Class constructor for TrainingPlanSecurityManager.
-
-        Creates a DB object for the table named as `Training plans` and builds a query object to query
-        the database.
+        """Initialize with the node's database, creating the missing `MODELS` tables.
 
         Args:
-            db: Path to database file.
+            db: Path of the node's database file, as in its config.
             node_id: ID of the active node.
+            node_name: Name of the active node.
             tp_approval: True if training plan approval is requested
         """
 
@@ -57,20 +60,15 @@ class TrainingPlanSecurityManager:
         self._node_name = node_name
 
         self._tp_approval = tp_approval
-        self._tinydb = TinyDB(db)
-        self._tinydb.table_class = DBTable
-        # dont use DB read cache for coherence when updating from multiple sources (eg: GUI and CLI)
-        self._db = self._tinydb.table(name="TrainingPlans", cache_size=0)
-        self._database = Query()
-
-        self._tags_to_remove = ["hash", "date_modified", "date_created"]
+        self._database = get_database(db)
+        self._database.create_tables(self.MODELS)
 
     def _create_hash(self, source: str, from_string: bool = False):
         """Creates hash with given training plan
 
         Args:
             source: Training plan source code, or path to training plan file
-            from_string: if True read training plan from file, if False receive it as a string
+            from_string: if True `source` is the code, if False it is the path of the file to read
         Raises:
             FedbiomedTrainingPlanSecurityManagerError: bad argument type
             FedbiomedTrainingPlanSecurityManagerError: file cannot be open
@@ -128,46 +126,13 @@ class TrainingPlanSecurityManager:
 
         return hashing.hexdigest(), self._HASHING_ALGORITHM, source
 
-    def _check_training_plan_not_existing(
-        self,
-        name: Union[str, None] = None,
-        hash_: Union[str, None] = None,
-    ) -> None:
-        """Check no training plan exists in database that matches specified criteria.
-
-        For each criterion, if criterion is not None, then check that no entry
-        exists in database matching this criterion. Raise an exception if such
-        entry exists.
-
-        The current implementation of training plan database is based on the fact that:
-        - training plan name is unique and
-        - training plan hash is unique
-
-        Args:
-            name: Training plan name
-            hash_: Training plan hash
-
-        Raises:
-            FedbiomedTrainingPlanSecurityManagerError: at least one training plan exists in DB matching a criterion
-            FedbiomedTrainingPlanSecurityManagerError: database access problem
-        """
-        if name is not None:
-            training_plans_name_get = self._db.get(self._database.name == name)
-
-            if training_plans_name_get:
-                raise FedbiomedTrainingPlanSecurityManagerError(
-                    f"{ErrorNumbers.FB606.value}:  there is already a existing training plan with "
-                    f"same name: '{name}' Please use different name"
-                )
-
-        if hash_ is not None:
-            training_plans_hash_get = self._db.get(self._database.hash == hash_)
-
-            if training_plans_hash_get:
-                raise FedbiomedTrainingPlanSecurityManagerError(
-                    f"{ErrorNumbers.FB606.value}:  there is already an existing training plan in database same code "
-                    f' hash, training plan name is "{training_plans_hash_get["name"]}"'
-                )
+    def _find(self, *conditions) -> Optional[Dict[str, Any]]:
+        """Training plan matching `conditions`, or None."""
+        with self._database.transaction() as session:
+            entry = session.scalars(
+                select(TrainingPlanEntry).where(*conditions)
+            ).one_or_none()
+            return None if entry is None else entry.to_dict()
 
     def register_training_plan(
         self,
@@ -196,9 +161,7 @@ class TrainingPlanSecurityManager:
 
         Raises:
             FedbiomedTrainingPlanSecurityManagerError: `training_plan_type` is not `registered` or `requested`
-            FedbiomedTrainingPlanSecurityManagerError: training plan is already registered into database
-            FedbiomedTrainingPlanSecurityManagerError: training plan name is already used for saving another training plan
-            FedbiomedTrainingPlanSecurityManagerError: database access problem
+            FedbiomedError: FB634, the name or the code is the one of a training plan in database
         """
 
         # Check training plan type is valid
@@ -207,47 +170,28 @@ class TrainingPlanSecurityManager:
                 f"Unknown training plan (training_plan_type) type: {training_plan_type}"
             )
 
-        if not training_plan_id:
-            training_plan_id = "training_plan_" + str(uuid.uuid4())
         training_plan_hash, algorithm, source = self._create_hash(path)
-
-        # Verify no such training plan is already registered
-        self._check_training_plan_not_existing(name, training_plan_hash)
-
-        # Training plan file creation date
-        ctime = datetime.fromtimestamp(os.path.getctime(path)).strftime(
-            "%d-%m-%Y %H:%M:%S.%f"
+        now = utc_iso()
+        entry = TrainingPlanEntry.from_dict(
+            dict(
+                training_plan_id=training_plan_id,
+                name=name,
+                description=description,
+                hash=training_plan_hash,
+                training_plan=source,
+                training_plan_type=training_plan_type,
+                training_plan_status=TrainingPlanApprovalStatus.APPROVED.value,
+                algorithm=algorithm,
+                researcher_id=researcher_id,
+                date_registered=now,
+                date_last_action=now,
+            )
         )
-        # Training plan file modification date
-        mtime = datetime.fromtimestamp(os.path.getmtime(path)).strftime(
-            "%d-%m-%Y %H:%M:%S.%f"
-        )
-        # Training plan file registration date
-        rtime = datetime.now().strftime("%d-%m-%Y %H:%M:%S.%f")
+        # The entry is not readable once its transaction ends
+        training_plan_id = entry.training_plan_id
 
-        training_plan_record = dict(
-            name=name,
-            description=description,
-            hash=training_plan_hash,
-            training_plan=source,
-            training_plan_id=training_plan_id,
-            training_plan_type=training_plan_type,
-            training_plan_status=TrainingPlanApprovalStatus.APPROVED.value,
-            algorithm=algorithm,
-            researcher_id=researcher_id,
-            date_created=ctime,
-            date_modified=mtime,
-            date_registered=rtime,
-            date_last_action=rtime,
-        )
-
-        try:
-            self._db.insert(training_plan_record)
-        except Exception as err:
-            raise FedbiomedTrainingPlanSecurityManagerError(
-                ErrorNumbers.FB606.value + " : database insertion failed with"
-                f" following error: {str(err)}"
-            ) from err
+        with self._database.transaction() as session:
+            session.add(entry)
         return training_plan_id
 
     def check_training_plan_status(
@@ -278,7 +222,6 @@ class TrainingPlanSecurityManager:
 
         Raises:
             FedbiomedTrainingPlanSecurityManagerError: bad argument type or value
-            FedbiomedTrainingPlanSecurityManagerError: database access problem
         """
 
         # Create hash for requested training plan
@@ -287,39 +230,19 @@ class TrainingPlanSecurityManager:
         )
 
         # Match the code hash, optionally restricted to a status or a type.
-
-        if state is None:
-            _all_training_plans_with_status = None
-        elif isinstance(state, TrainingPlanApprovalStatus):
-            _all_training_plans_with_status = (
-                self._database.training_plan_status == state.value
-            )
+        conditions = [TrainingPlanEntry.hash == req_training_plan_hash]
+        if isinstance(state, TrainingPlanApprovalStatus):
+            conditions.append(TrainingPlanEntry.training_plan_status == state.value)
         elif isinstance(state, TrainingPlanStatus):
-            _all_training_plans_with_status = (
-                self._database.training_plan_type == state.value
-            )
-        else:
+            conditions.append(TrainingPlanEntry.training_plan_type == state.value)
+        elif state is not None:
             raise FedbiomedTrainingPlanSecurityManagerError(
                 f"{ErrorNumbers.FB606.value} + status should be either TrainingPlanApprovalStatus or "
                 f"TrainingPlanStatus, but got {type(state)}"
             )
-        _all_training_plans_which_have_req_hash = (
-            self._database.hash == req_training_plan_hash
-        )
 
-        if _all_training_plans_with_status is None:
-            # check only against hash
-            training_plan = self._db.get(_all_training_plans_which_have_req_hash)
-        else:
-            # check against hash and status
-            training_plan = self._db.get(
-                _all_training_plans_with_status
-                & _all_training_plans_which_have_req_hash
-            )
-
-        status = True if training_plan else False
-
-        return status, training_plan
+        training_plan = self._find(*conditions)
+        return training_plan is not None, training_plan
 
     def get_training_plan_by_name(
         self, training_plan_name: str
@@ -331,72 +254,49 @@ class TrainingPlanSecurityManager:
 
         Returns:
             training plan entry found in the database matching `training_plan_name`. Otherwise, returns None.
-
-        Raises:
-            FedbiomedTrainingPlanSecurityManagerError: bad argument type
-            FedbiomedTrainingPlanSecurityManagerError: cannot read database.
         """
 
-        training_plan = self._db.get(self._database.name == training_plan_name)
-
-        return training_plan
+        return self._find(TrainingPlanEntry.name == training_plan_name)
 
     def get_training_plan_from_database(
         self, training_plan: str
     ) -> Union[Dict[str, Any], None]:
-        """Gets training plan from database, by its hash
-
-        !!! info "Training plan file MUST be a *.txt file."
+        """Gets training plan from database, by the hash of its code
 
         Args:
             training_plan: training plan source code, in order to compute its hash.
 
         Returns:
-            Training plan entry found in the dataset if query in database succeed. Otherwise, returns
-            None.
+            Training plan entry with this code, or None.
 
         Raises:
-            FedbiomedTrainingPlanSecurityManagerError: bad argument type
-            FedbiomedTrainingPlanSecurityManagerError: database access problem
+            FedbiomedTrainingPlanSecurityManagerError: the code cannot be hashed
         """
 
-        req_training_plan_hash, *_ = self._create_hash(training_plan, from_string=True)
-        _all_training_plans_which_have_req_hash = (
-            self._database.hash == req_training_plan_hash
-        )
-
-        return self._db.get(_all_training_plans_which_have_req_hash)
+        return self.check_training_plan_status(training_plan, None)[1]
 
     def get_training_plan_by_id(
         self, training_plan_id: str, secure: bool = True
     ) -> Union[Dict[str, Any], None]:
         """Get a training plan in database given his `training_plan_id`.
 
-        Also add a `content` key to the returned dictionary. This method is not used within the
-        library source code but it is used for Fed-BioMed GUI.
+        This method is not used within the library source code but it is used for Fed-BioMed GUI.
 
         Args:
             training_plan_id: id of the training plan to pick from the database
             secure: if `True` then strip some security sensitive fields
-            content: if `True` add content of training plan in `content` key of returned training plan. If `False` then
-                `content` key value is `None`
-
 
         Returns:
             training plan entry from database through a query based on the training plan_id.
             If there is no training plan matching [`training_plan_id`], returns None
-
-        Raises:
-            FedbiomedTrainingPlanSecurityManagerError: bad argument type
-            FedbiomedTrainingPlanSecurityManagerError: database access problem
         """
 
-        training_plan = self._db.get(
-            self._database.training_plan_id == training_plan_id
+        training_plan = self._find(
+            TrainingPlanEntry.training_plan_id == training_plan_id
         )
 
         if training_plan and secure:
-            self._remove_sensible_keys_from_request(training_plan)
+            self._hide_fields(training_plan)
 
         return training_plan
 
@@ -416,15 +316,14 @@ class TrainingPlanSecurityManager:
             "status": 0,  # HTTP status (set by default to 0, non-existing HTTP status code)
         }
 
-        is_existant = False
-        training_plan_name = "training_plan_" + str(uuid.uuid4())
-        training_plan = request.training_plan
-        reply.update({"training_plan_id": training_plan_name})
+        # A requested training plan is named after its ID
+        training_plan_id = "training_plan_" + str(uuid.uuid4())
+        reply.update({"training_plan_id": training_plan_id})
 
         try:
-            # check if training plan has already been registered into database
-            is_existant, _ = self.check_training_plan_status(training_plan, None)
-
+            training_plan_hash, hash_algo, _ = self._create_hash(
+                request.training_plan, from_string=True
+            )
         except FedbiomedTrainingPlanSecurityManagerError as exp:
             logger.error(f"Error while training plan approval request {exp}")
             reply.update(
@@ -436,74 +335,62 @@ class TrainingPlanSecurityManager:
 
             return ApprovalReply(**reply)
 
-        if not is_existant:
-            # move training plan into corresponding directory
-            try:
-                training_plan_hash, hash_algo, _ = self._create_hash(
-                    training_plan, from_string=True
+        now = utc_iso()
+        try:
+            # Checks and adds the training plan in one transaction
+            with self._database.transaction() as session:
+                existing_status = session.scalar(
+                    select(TrainingPlanEntry.training_plan_status).where(
+                        TrainingPlanEntry.hash == training_plan_hash
+                    )
                 )
-                ctime = datetime.now().strftime("%d-%m-%Y %H:%M:%S.%f")
-                training_plan_object = dict(
-                    name=training_plan_name,
-                    description=request.description,
-                    hash=training_plan_hash,
-                    training_plan=request.training_plan,
-                    training_plan_id=training_plan_name,
-                    training_plan_type=TrainingPlanStatus.REQUESTED.value,
-                    training_plan_status=TrainingPlanApprovalStatus.PENDING.value,
-                    algorithm=hash_algo,
-                    date_created=ctime,
-                    date_modified=ctime,
-                    date_registered=ctime,
-                    date_last_action=None,
-                    researcher_id=request.researcher_id,
-                    notes=None,
-                )
+                if existing_status is None:
+                    session.add(
+                        TrainingPlanEntry(
+                            training_plan_id=training_plan_id,
+                            name=training_plan_id,
+                            description=request.description,
+                            hash=training_plan_hash,
+                            training_plan=request.training_plan,
+                            training_plan_type=TrainingPlanStatus.REQUESTED.value,
+                            training_plan_status=TrainingPlanApprovalStatus.PENDING.value,
+                            algorithm=hash_algo,
+                            date_registered=now,
+                            researcher_id=request.researcher_id,
+                        )
+                    )
+        except Exception as err:
+            logger.error(f"Cannot add training plan in database due to error : {err}")
+            reply.update(
+                {
+                    "message": "Cannot add training plan into database due to error",
+                    "success": False,
+                }
+            )
+            return ApprovalReply(**reply)
 
-                self._db.upsert(
-                    training_plan_object, self._database.hash == training_plan_hash
-                )
-            except Exception as err:
-                logger.error(
-                    f"Cannot add training plan in database due to error : {err}"
-                )
-                reply.update(
-                    {
-                        "message": "Cannot add training plan into database due to error",
-                        "success": False,
-                    }
-                )
-                return ApprovalReply(**reply)
-
-            else:
-                reply["success"] = True
-                logger.debug("Training plan successfully received by Node for approval")
-
+        if existing_status is None:
+            logger.debug("Training plan successfully received by Node for approval")
+        elif existing_status == TrainingPlanApprovalStatus.PENDING.value:
+            reply.update(
+                {
+                    "message": "Training plan already sent for Approval (status Pending). "
+                    "Please wait for Node approval."
+                }
+            )
+        elif existing_status == TrainingPlanApprovalStatus.APPROVED.value:
+            reply.update(
+                {
+                    "message": f"Training plan '{request.description}' is already Approved. Ready "
+                    "to train on this training plan."
+                }
+            )
         else:
-            if self.check_training_plan_status(
-                training_plan, TrainingPlanApprovalStatus.PENDING
-            )[0]:
-                reply.update(
-                    {
-                        "message": "Training plan already sent for Approval (status Pending). "
-                        "Please wait for Node approval."
-                    }
-                )
-            elif self.check_training_plan_status(
-                training_plan, TrainingPlanApprovalStatus.APPROVED
-            )[0]:
-                reply.update(
-                    {
-                        "message": f"Training plan '{request.description}' is already Approved. Ready "
-                        "to train on this training plan."
-                    }
-                )
-            else:
-                reply.update(
-                    {"message": "Training plan already exists in database. Aborting"}
-                )
+            reply.update(
+                {"message": "Training plan already exists in database. Aborting"}
+            )
 
-            reply.update({"success": True})
+        reply.update({"success": True})
 
         # Send training plan approval acknowledge answer to researcher
         return ApprovalReply(**reply)
@@ -577,7 +464,7 @@ class TrainingPlanSecurityManager:
 
         return TrainingPlanStatusReply(**reply)
 
-    def update_training_plan_hash(self, training_plan_id: str, path: str) -> bool:
+    def update_training_plan_hash(self, training_plan_id: str, path: str) -> None:
         """Updates an existing training plan entry in training plan database.
 
         The training plan entry to update is indicated by its `training_plan_id`
@@ -587,63 +474,32 @@ class TrainingPlanSecurityManager:
             training_plan_id: id of the training plan to update
             path: path where new training plan file is stored
 
-        Returns:
-            Currently always returns True.
-
         Raises:
-            FedbiomedTrainingPlanSecurityManagerError: cannot read or update the training plan in database
+            FedbiomedTrainingPlanSecurityManagerError: training plan not in database
+            FedbiomedError: FB634, the new code is the one of another training plan in database
         """
 
-        # Register training plan
-        try:
-            training_plan = self._db.get(
-                self._database.training_plan_id == training_plan_id
-            )
-        except Exception as err:
-            raise FedbiomedTrainingPlanSecurityManagerError(
-                ErrorNumbers.FB606.value + ": get request on database failed."
-                f" Details: {str(err)}"
-            ) from err
-        if training_plan is None:
-            raise FedbiomedTrainingPlanSecurityManagerError(
-                ErrorNumbers.FB606.value
-                + f": training plan with id {training_plan_id} not found in database"
-            )
         hash_, algorithm, source = self._create_hash(path)
-        # Verify no such training plan already exists in DB
-        self._check_training_plan_not_existing(None, hash_)
+        now = utc_iso()
 
-        # Get modification date
-        mtime = datetime.fromtimestamp(os.path.getmtime(path))
-        # Get creation date
-        ctime = datetime.fromtimestamp(os.path.getctime(path))
-
-        try:
-            self._db.update(
-                {
-                    "hash": hash_,
-                    "algorithm": algorithm,
-                    "date_modified": mtime.strftime("%d-%m-%Y %H:%M:%S.%f"),
-                    "date_created": ctime.strftime("%d-%m-%Y %H:%M:%S.%f"),
-                    "date_last_action": datetime.now().strftime("%d-%m-%Y %H:%M:%S.%f"),
-                    "training_plan": source,
-                },
-                self._database.training_plan_id == training_plan_id,
-            )
-        except Exception as err:
-            raise FedbiomedTrainingPlanSecurityManagerError(
-                ErrorNumbers.FB606.value + ": update database failed. Details :"
-                f"{str(err)}"
-            ) from err
-
-        return True
+        with self._database.transaction() as session:
+            training_plan = session.get(TrainingPlanEntry, training_plan_id)
+            if training_plan is None:
+                raise FedbiomedTrainingPlanSecurityManagerError(
+                    ErrorNumbers.FB606.value
+                    + f": training plan with id {training_plan_id} not found in database"
+                )
+            training_plan.hash = hash_
+            training_plan.algorithm = algorithm
+            training_plan.date_last_action = now
+            training_plan.training_plan = source
 
     def _update_training_plan_status(
         self,
         training_plan_id: str,
         training_plan_status: TrainingPlanApprovalStatus,
         notes: Union[str, None] = None,
-    ) -> bool:
+    ) -> None:
         """Updates training plan entry ([`training_plan_status`] field) for a given [`training_plan_id`] in the database
 
         Args:
@@ -652,122 +508,85 @@ class TrainingPlanSecurityManager:
             notes: additional notes to enter into the database, explaining why training plan
                 has been approved or rejected for instance. Defaults to None.
 
-        Returns:
-            True: currently always returns True
-
         Raises:
-            FedbiomedTrainingPlanSecurityManagerError: bad type for parameter
-            FedbiomedTrainingPlanSecurityManagerError: database access error
+            FedbiomedTrainingPlanSecurityManagerError: training plan not in database
         """
 
-        training_plan = self._db.get(
-            self._database.training_plan_id == training_plan_id
-        )
+        now = utc_iso()
+        with self._database.transaction() as session:
+            training_plan = session.get(TrainingPlanEntry, training_plan_id)
 
-        if training_plan is None:
-            raise FedbiomedTrainingPlanSecurityManagerError(
-                f"{ErrorNumbers.FB606.value}: no training plan matches provided training_plan_id {training_plan_id}"
-            )
+            if training_plan is None:
+                raise FedbiomedTrainingPlanSecurityManagerError(
+                    f"{ErrorNumbers.FB606.value}: no training plan matches provided training_plan_id {training_plan_id}"
+                )
 
-        if training_plan.get("training_plan_status") == training_plan_status.value:
+            unchanged = training_plan.training_plan_status == training_plan_status.value
+            if not unchanged:
+                training_plan.training_plan_status = training_plan_status.value
+                training_plan.date_last_action = now
+                training_plan.notes = notes
+
+        # Logged once the transaction ends: a log handler may send it to the researcher
+        if unchanged:
             logger.warning(
                 f" training plan {training_plan_id} has already the following training plan status "
                 f"{training_plan_status.value}"
             )
-            return True
-
         else:
-            self._db.update(
-                {
-                    "training_plan_status": training_plan_status.value,
-                    "date_last_action": datetime.now().strftime("%d-%m-%Y %H:%M:%S.%f"),
-                    "notes": notes,
-                },
-                self._database.training_plan_id == training_plan_id,
-            )
             logger.info(
                 f"Training plan {training_plan_id} status changed to {training_plan_status.value} !"
             )
 
-        return True
-
     def approve_training_plan(
         self, training_plan_id: str, extra_notes: Union[str, None] = None
-    ) -> bool:
+    ) -> None:
         """Approves a training plan stored into the database given its [`training_plan_id`]
 
         Args:
             training_plan_id: id of the training plan.
             extra_notes: notes detailing why training plan has been approved. Defaults to None.
-
-        Returns:
-            Currently always returns True
         """
-        res = self._update_training_plan_status(
+        self._update_training_plan_status(
             training_plan_id, TrainingPlanApprovalStatus.APPROVED, extra_notes
         )
-        return res
 
     def reject_training_plan(
         self, training_plan_id: str, extra_notes: Union[str, None] = None
-    ) -> bool:
-        """Approves a training plan stored into the database given its [`training_plan_id`]
+    ) -> None:
+        """Rejects a training plan stored into the database given its [`training_plan_id`]
 
         Args:
             training_plan_id: id of the training plan.
             extra_notes: notes detailing why training plan has been rejected. Defaults to None.
-
-        Returns:
-            Currently always returns True
         """
-        res = self._update_training_plan_status(
+        self._update_training_plan_status(
             training_plan_id, TrainingPlanApprovalStatus.REJECTED, extra_notes
         )
-        return res
 
-    def delete_training_plan(self, training_plan_id: str) -> bool:
+    def delete_training_plan(self, training_plan_id: str) -> None:
         """Removes training plan file from database.
 
         Only removes `registered` and `requested` type of training plans from the database.
         Does not remove the corresponding training plan file from the disk.
-        Default training plans should be removed from the directory
 
         Args:
             training_plan_id: The id of the registered training plan.
 
-        Returns:
-            Currently always returns True.
-
         Raises:
-            FedbiomedTrainingPlanSecurityManagerError: bad type for parameter
-            FedbiomedTrainingPlanSecurityManagerError: cannot read or remove training plan from the database
+            FedbiomedTrainingPlanSecurityManagerError: training plan not in database
         """
 
-        try:
-            training_plan, doc = self._db.get(  # type: ignore[call-arg, misc]
-                self._database.training_plan_id == training_plan_id, add_docs=True
-            )
-        except Exception as err:
-            raise FedbiomedTrainingPlanSecurityManagerError(
-                ErrorNumbers.FB606.value + ": cannot get training plan from database."
-                f"Details: {str(err)}"
-            ) from err
+        with self._database.transaction() as session:
+            training_plan = session.get(TrainingPlanEntry, training_plan_id)
 
-        if training_plan is None:
-            raise FedbiomedTrainingPlanSecurityManagerError(
-                ErrorNumbers.FB606.value
-                + f": training plan {training_plan_id} not in database"
-            )
+            if training_plan is None:
+                raise FedbiomedTrainingPlanSecurityManagerError(
+                    ErrorNumbers.FB606.value
+                    + f": training plan {training_plan_id} not in database"
+                )
 
-        try:
-            self._db.remove(doc_ids=[doc.doc_id])
-        except Exception as err:
-            raise FedbiomedTrainingPlanSecurityManagerError(
-                ErrorNumbers.FB606.value
-                + f": cannot remove training plan from database. Details: {str(err)}"
-            ) from err
-
-        return True
+            session.delete(training_plan)
 
     def list_training_plans(
         self,
@@ -778,7 +597,7 @@ class TrainingPlanSecurityManager:
         verbose: bool = True,
         search: Union[dict, None] = None,
     ) -> List[Dict[str, Any]]:
-        """Lists approved training plan files
+        """Lists training plans
 
         Args:
             sort_by: when specified, sort results by alphabetical order,
@@ -787,21 +606,17 @@ class TrainingPlanSecurityManager:
             verbose: When it is True, print list of training plan in tabular format.
                 Default is True.
             search: Dictionary that contains `text` property to declare the text that will be search and `by`
-                property to declare text will be search on which field
+                property to declare text will be search on which field. Matches the fields that
+                start with `text`, ignoring case.
 
         Returns:
-            A list of training plans that have
-                been found as `registered`. Each training plan is in fact a dictionary
-                containing fields (note that following fields are removed :'training_plan',
+            A list of training plans. Each training plan is in fact a dictionary
+                containing fields (note that following fields are removed :
                 'hash', dates due to privacy reasons).
-
-        Raises:
-            FedbiomedTrainingPlanSecurityManagerError: bad type for parameter
-            FedbiomedTrainingPlanSecurityManagerError: database access error
         """
 
-        # Selects all
-        query = self._database.training_plan_id.exists()
+        columns = TrainingPlanEntry.__table__.columns
+        query = select(TrainingPlanEntry)
 
         if select_status:
             # filtering training plan based on their status
@@ -814,49 +629,46 @@ class TrainingPlanSecurityManager:
                 for x in select_status
                 if isinstance(x, TrainingPlanApprovalStatus)
             ]
-            query = self._database.training_plan_status.one_of(_status_values)
-            # extract value from TrainingPlanApprovalStatus
-
-        if search:
-            query = query & self._database[search["by"]].matches(
-                search["text"], flags=re.IGNORECASE
+            query = query.where(
+                TrainingPlanEntry.training_plan_status.in_(_status_values)
             )
 
-        try:
-            training_plans = self._db.search(query)
-        except Exception as err:
-            raise FedbiomedTrainingPlanSecurityManagerError(
-                f"{ErrorNumbers.FB606.value}: request failed when looking for a training plan into database with "
-                f"error: {err}"
-            ) from err
-
-        # Drop some keys for security reasons
-        for doc in training_plans:
-            self._remove_sensible_keys_from_request(doc)
+        if search:
+            if search["by"] in columns:
+                query = query.where(
+                    columns[search["by"]].istartswith(search["text"], autoescape=True)
+                )
+            else:
+                # No training plan has this field
+                query = query.where(false())
 
         if sort_by is not None:
-            # sorting training plan fields by column attributes
-            is_entry_exists = self._db.search(self._database[sort_by].exists())
-            if is_entry_exists and sort_by not in self._tags_to_remove:
-                training_plans = sorted(
-                    training_plans, key=lambda x: (x[sort_by] is None, x[sort_by])
-                )
+            if sort_by in columns and sort_by not in self._HIDDEN_FIELDS:
+                query = query.order_by(columns[sort_by].nulls_last())
             else:
                 logger.warning(f"Field {sort_by} is not available in dataset")
 
+        with self._database.transaction() as session:
+            training_plans = [entry.to_dict() for entry in session.scalars(query)]
+
+        for doc in training_plans:
+            self._hide_fields(doc)
+
         if verbose:
-            training_plans_verbose = training_plans.copy()
-            for tp in training_plans_verbose:
-                tp.pop("training_plan")
+            print(
+                tabulate(
+                    [
+                        {k: v for k, v in tp.items() if k != "training_plan"}
+                        for tp in training_plans
+                    ],
+                    headers="keys",
+                )
+            )
 
-            print(tabulate(training_plans_verbose, headers="keys"))
+        return training_plans
 
-        # No-op at runtime: widens List[Document] to List[Dict] for mypy (lists are invariant).
-        return cast(List[Dict[str, Any]], training_plans)
-
-    def _remove_sensible_keys_from_request(self, doc: Dict[str, Any]):
-        # Drop some keys for security reasons
-
-        for tag_to_remove in self._tags_to_remove:
-            if tag_to_remove in doc:
-                doc.pop(tag_to_remove)
+    @classmethod
+    def _hide_fields(cls, doc: Dict[str, Any]) -> None:
+        """Removes `_HIDDEN_FIELDS` from a training plan."""
+        for field in cls._HIDDEN_FIELDS:
+            doc.pop(field, None)
