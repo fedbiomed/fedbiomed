@@ -43,7 +43,7 @@ All workflow definitions are under `.github/workflows`.
 | Workflow file | Responsibility | Triggers |
 | --- | --- | --- |
 | `build-test.yml` | Python and frontend unit tests, the MNIST test, and documentation | Non-draft pull requests targeting `develop` or `master`, and Monday to Friday at 18:00 UTC |
-| `fbm-generic-test.yml` | Base implementation, used by the other workflows for documentation, unit, MNIST, and ordinary E2E jobs; also provides the configurable manual test UI | Called by other workflows or started manually |
+| `fbm-generic-test.yml` | Reusable implementation for documentation, Python and frontend unit tests, MNIST, and ordinary E2E jobs | Called by other workflows or started manually |
 | `end-to-end.yml` | Ordinary E2E testing, with optional manually supplied JSON matrices | Monday to Friday at 23:00 UTC, push to `master`, or manual |
 | `endurance-tests.yml` | Long-running endurance tests on the Python endpoints | Saturday at 09:00 UTC or manual |
 | `test-docker.yml` | Tests if public docker images can be build for all python versions | Monday to Friday at 20:00 UTC or manual |
@@ -54,18 +54,18 @@ All workflow definitions are under `.github/workflows`.
 | `runner-maintenance.yml` | Bounded cleanup of the pip cache, Homebrew downloads, cached interpreters, and end-to-end datasets on the self-hosted runner | Monday at 01:00 UTC or manual |
 
 The workflow filename identifies the owner of a CI lane. The reusable
-`fbm-generic-test.yml` file owns the Python test implementation, while caller
+`fbm-generic-test.yml` file defines the test jobs. The caller
 workflows such as `build-test.yml` and `end-to-end.yml` define when
-and with which matrix it runs.
+to run them and which matrix to use.
 
 ## Test strategy
 
 ### Build test
 
 `build-test.yml` calls `fbm-generic-test.yml` for Python unit tests, the MNIST
-E2E smoke test, and one documentation build on Python 3.11 and `ubuntu-latest`.
-It also runs the React unit tests once per workflow run on Node.js 24 and
-`ubuntu-latest`. To run the same frontend checks locally:
+E2E smoke test, one documentation build on Python 3.11, and React unit tests.
+The frontend job runs once per workflow run on Node.js 24 and `ubuntu-latest`.
+Use these commands to run the frontend checks locally.
 
 ```sh
 cd packages/node-ui/ui
@@ -143,14 +143,15 @@ expensive for frequent development feedback.
 
 ## Reusable test workflow
 
-`fbm-generic-test.yml` is the central implementation for the regular Python
-test lanes. Callers provide:
+`fbm-generic-test.yml` defines the regular test jobs. Callers select jobs
+and configure the Python matrices with these inputs.
 
 - `python-versions`: JSON array of Python versions, `["3.11","3.14"]` by default
 - `os-list`: JSON array of runner labels, `["ubuntu-latest","macos-latest"]` by
   default
 - `run-docs`: enable the documentation build
-- `run-unit`: enable unit tests
+- `run-unit`: enable the Python unit-test matrix
+- `run-frontend`: run the frontend unit tests once
 - `run-mnist`: enable the MNIST smoke test
 - `run-e2e`: enable the ordinary E2E shards
 
@@ -190,12 +191,12 @@ pull-request ones:
 - `python-versions`: JSON list, for example `["3.11","3.14"]`
 - `os-list`: JSON list of runner labels, drawn from `ubuntu-24.04`,
   `ubuntu-26.04`, `macos-latest`, and `macos-m1`
-- `run-docs`, `run-unit`, `run-mnist`, `run-e2e`: one checkbox each
+- `run-docs`, `run-unit`, `run-frontend`, `run-mnist`, `run-e2e`: one checkbox each
 
 Both lists must be valid JSON arrays; the matrices consume them through
 `fromJSON`, so a malformed value fails the run before any job starts. An empty
-array produces no jobs for that matrix. Documentation ignores both lists
-because it has a fixed Python and runner configuration.
+array produces no jobs for that matrix. The documentation and frontend jobs
+use fixed language versions and runners.
 
 ## Python setup
 
