@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 import fedbiomed.common.db as db_mod
 import pytest
 from fedbiomed.common.db import get_database
@@ -12,6 +14,7 @@ from fedbiomed.node.db_entries import (
     NodeProcessStateEntry,
     NodeStateEntry,
     TrainingPlanEntry,
+    utc_iso,
 )
 from sqlalchemy import delete, inspect, select
 
@@ -435,3 +438,21 @@ def test_channel_local_key_is_not_logged(database, monkeypatch):
 
     assert "local_key=<redacted>" in events[0]["db_args"]
     assert "private key" not in events[0]["db_args"]
+
+
+@pytest.mark.parametrize(
+    "moment",
+    [
+        datetime(2026, 12, 11, 10, 0, 0, 123456, tzinfo=timezone.utc),
+        datetime(2026, 12, 11, 11, 0, 0, tzinfo=timezone(timedelta(hours=1))),
+    ],
+    ids=["utc", "other zone"],
+)
+def test_date_value_is_the_utc_second(moment):
+    assert utc_iso(moment) == "2026-12-11T10:00:00Z"
+
+
+def test_date_value_defaults_to_now():
+    before = utc_iso(datetime.now(timezone.utc))
+
+    assert before <= utc_iso() <= utc_iso(datetime.now(timezone.utc))
