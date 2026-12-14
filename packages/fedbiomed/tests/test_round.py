@@ -1712,3 +1712,17 @@ def test_round_run_model_training_data_loader_unexpected_error(monkeypatch, roun
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
+
+
+def test_round_run_model_training_set_random_state_error(monkeypatch, round):
+    monkeypatch.setattr(
+        "fedbiomed.node.training_plan_security_manager.TrainingPlanSecurityManager.check_training_plan_status",
+        lambda *args, **kwargs: (True, {"name": "model_name"}),
+    )
+    monkeypatch.setattr(
+        round.r1, "_set_random_state", MagicMock(side_effect=Exception("boom"))
+    )
+    round.r1.initialize_arguments()
+    reply = round.r1.run_model_training(False, True, False, False)
+    assert reply.success is False
+    assert reply.msg == "Can't set random state."
