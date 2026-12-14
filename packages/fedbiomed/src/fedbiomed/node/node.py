@@ -19,6 +19,7 @@ from fedbiomed.common.certificate_manager import (
     CertificateManager,
     certificate_expiry,
     certificate_san_names,
+    expiring_certificates,
     is_loopback_name,
 )
 from fedbiomed.common.constants import ComponentType, ErrorNumbers
@@ -108,17 +109,11 @@ def certificate_diagnostics(config: NodeConfig) -> List[CertificateDiagnostic]:
         else DiagnosticSeverity.WARNING
     )
 
-    certificate_manager = CertificateManager(
+    registered = CertificateManager(
         db_path=config.getpath("default", "db"),
         component_type=config.COMPONENT_TYPE,
-    )
-    try:
-        registered = certificate_manager.list()
-        expiring = certificate_manager.expiring_certificates(
-            CERTIFICATE_EXPIRY_WARNING_DAYS
-        )
-    finally:
-        certificate_manager.close()
+    ).list()
+    expiring = expiring_certificates(registered, CERTIFICATE_EXPIRY_WARNING_DAYS)
 
     diagnostics = []
     researcher_host = config.get("researcher", "ip")
@@ -479,14 +474,10 @@ class Node:
             The researcher's public server certificate, pinned under mutual
             authentication.
         """
-        certificate_manager = CertificateManager(
+        certificates = CertificateManager(
             db_path=self.config.getpath("default", "db"),
             component_type=self.config.COMPONENT_TYPE,
-        )
-        try:
-            certificates = certificate_manager.list()
-        finally:
-            certificate_manager.close()
+        ).list()
 
         return certificates[0]["certificate"].encode("utf-8")
 
