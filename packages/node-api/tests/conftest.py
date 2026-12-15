@@ -34,7 +34,6 @@ def app_factory(tmp_path, mocker):
                 "security": {
                     "minimum_samples": "2",
                     "training_plan_approval": "false",
-                    "hashing_algorithm": "SHA256",
                 },
                 "researcher": {"ip": "localhost", "port": "50051"},
                 "authentication": {"mutual_authentication": "false"},
