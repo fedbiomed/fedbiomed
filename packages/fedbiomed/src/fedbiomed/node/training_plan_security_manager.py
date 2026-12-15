@@ -146,8 +146,7 @@ class TrainingPlanSecurityManager:
         """Approves/registers training plan file through CLI.
 
         Args:
-            name: Training plan file name. The name should be unique. Otherwise, methods
-                throws an Exception FedbiomedTrainingPlanSecurityManagerError
+            name: Training plan file name. The name should be unique.
             description: Description for training plan file.
             path: Exact path for the training plan that will be registered
             training_plan_type: `registered` for an administrator's local registration,
@@ -386,9 +385,7 @@ class TrainingPlanSecurityManager:
                 }
             )
         else:
-            reply.update(
-                {"message": "Training plan already exists in database. Aborting"}
-            )
+            reply.update({"message": "Training plan has been rejected by the node"})
 
         reply.update({"success": True})
 
@@ -601,7 +598,7 @@ class TrainingPlanSecurityManager:
 
         Args:
             sort_by: when specified, sort results by alphabetical order,
-                provided sort_by is an entry in the database.
+                provided sort_by is a column that is not hidden.
             select_status: filter list by training plan status or list of training plan statuses
             verbose: When it is True, print list of training plan in tabular format.
                 Default is True.
@@ -612,7 +609,7 @@ class TrainingPlanSecurityManager:
         Returns:
             A list of training plans. Each training plan is in fact a dictionary
                 containing fields (note that following fields are removed :
-                'hash', dates due to privacy reasons).
+                'hash' due to privacy reasons).
         """
 
         columns = TrainingPlanEntry.__table__.columns

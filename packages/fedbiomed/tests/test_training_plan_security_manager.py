@@ -253,7 +253,7 @@ def _request_and_review(manager, action):
     [
         (None, "already sent for Approval"),
         ("approve_training_plan", "already Approved"),
-        ("reject_training_plan", "already exists in database"),
+        ("reject_training_plan", "rejected by the node"),
     ],
     ids=["pending", "approved", "rejected"],
 )
