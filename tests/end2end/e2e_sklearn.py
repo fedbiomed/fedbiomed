@@ -143,7 +143,6 @@ per_training_args = {
     "loader_args": {
         "batch_size": 1,
     },
-    "random_seed": RANDOM_SEED,
 }
 
 
@@ -156,6 +155,7 @@ def test_01_sklearn_perceptron():
         model_args=per_model_args,
         training_plan_class=PerceptronTraining,
         training_args=per_training_args,
+        random_seed=RANDOM_SEED,
         round_limit=2,
         aggregator=FedAverage(),
         node_selection_strategy=None,
@@ -168,6 +168,7 @@ def test_01_sklearn_perceptron():
         model_args=per_model_args,
         training_plan_class=CustomPerceptronTraining,
         training_args=per_training_args,
+        random_seed=RANDOM_SEED,
         round_limit=2,
         aggregator=FedAverage(),
         node_selection_strategy=None,
@@ -195,6 +196,7 @@ def test_02_sklearn_perceptron_custom_testing():
         model_args=per_model_args,
         training_plan_class=PerceptronTraining,
         training_args=per_training_args,
+        random_seed=RANDOM_SEED,
         round_limit=2,
         aggregator=FedAverage(),
         node_selection_strategy=None,
@@ -322,7 +324,6 @@ declearn_training_args = {
     "loader_args": {
         "batch_size": 4,
     },
-    "random_seed": 1234,
 }
 
 
@@ -335,6 +336,7 @@ def test_05_sklearn_mnist_perceptron_with_declearn_optimizer():
         model_args=declearn_model_args,
         training_plan_class=SkLearnClassifierTrainingPlanDeclearn,
         training_args=declearn_training_args,
+        random_seed=RANDOM_SEED,
         round_limit=4,
         aggregator=FedAverage(),
         node_selection_strategy=None,
@@ -360,6 +362,7 @@ def test_06_sklearn_mnist_perceptron_with_declearn_optimizer_on_researcher_side(
         model_args=declearn_model_args,
         training_plan_class=SkLearnClassifierTrainingPlanDeclearn,
         training_args=declearn_training_args,
+        random_seed=RANDOM_SEED,
         round_limit=4,
         aggregator=FedAverage(),
         agg_optimizer=Optimizer(lr=0.8, modules=[FedYogi()]),
@@ -461,7 +464,6 @@ def test_10_sklearn_mednist_classifier():
         "batch_maxnum": 10,
         "optimizer_args": {"lr": 1e-3},
         "loader_args": {"batch_size": 8},
-        "random_seed": 1234,
     }
 
     exp = Experiment(
@@ -469,6 +471,7 @@ def test_10_sklearn_mednist_classifier():
         model_args=model_args,
         training_plan_class=SkLearnMedNistTrainingPlan,
         training_args=training_args,
+        random_seed=RANDOM_SEED,
         round_limit=2,
         aggregator=FedAverage(),
     )
@@ -488,7 +491,6 @@ def test_11_sklearn_csv_customdataset():
     training_args = {
         "epochs": 3,
         "loader_args": {"batch_size": 8},
-        "random_seed": 1234,
     }
 
     exp = Experiment(
@@ -496,6 +498,7 @@ def test_11_sklearn_csv_customdataset():
         model_args=model_args,
         training_plan_class=SklearnCSVTrainingPlan,
         training_args=training_args,
+        random_seed=RANDOM_SEED,
         round_limit=2,
         aggregator=FedAverage(),
     )
@@ -521,7 +524,6 @@ def test_12_sklearn_mnist_perceptron_with_tagged_parameters(setup):
         "loader_args": {
             "batch_size": 5,
         },
-        "random_seed": 1234,
     }
 
     # select nodes participating in this experiment
@@ -531,6 +533,7 @@ def test_12_sklearn_mnist_perceptron_with_tagged_parameters(setup):
         model_args=model_args,
         training_plan_class=SkLearnClassifierTrainingPlanTaggedParameters,
         training_args=training_args,
+        random_seed=RANDOM_SEED,
         round_limit=rounds,
         aggregator=FedAverage(),
         node_selection_strategy=None,
