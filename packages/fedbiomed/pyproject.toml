@@ -174,3 +174,6 @@ testpaths = ["tests"]
 pythonpath = ["tests"]
 asyncio_mode = "strict"
 addopts = ["--import-mode=importlib"]
+markers = [
+    "functional: black-box tests driving a real component through a fake transport",
+]

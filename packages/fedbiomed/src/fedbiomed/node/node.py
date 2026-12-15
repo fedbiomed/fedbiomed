@@ -554,6 +554,7 @@ class Node:
                 ErrorNumbers.FB301,
                 extra_msg="Message was not properly formatted",
                 researcher_id=resid,
+                request_id=msg.get("request_id"),
             )
         else:
             logger.debug(
@@ -684,6 +685,7 @@ class Node:
                             extra_msg="This request handler is not implemented "
                             f"{message.__class__.__name__} is not implemented",
                             researcher_id=resid,
+                            request_id=getattr(message, "request_id", None),
                         )
 
     def _task_secagg_delete(self, msg: SecaggDeleteRequest) -> None:
@@ -720,6 +722,7 @@ class Node:
                 f"secagg_id={secagg_id}"
             )
             return self.send_error(
+                errnum=ErrorNumbers.FB321,
                 extra_msg=message,
                 researcher_id=msg.researcher_id,
                 request_id=msg.request_id,
@@ -769,9 +772,10 @@ class Node:
                 traceback.format_exc(),
             )
             return self.send_error(
+                errnum=ErrorNumbers.FB318,
                 request_id=request.request_id,
                 researcher_id=request.researcher_id,
-                extra_msg=error_text,
+                extra_msg=str(error_message),
             )
 
         reply.request_id = request.request_id

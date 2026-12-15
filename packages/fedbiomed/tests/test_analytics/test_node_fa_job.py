@@ -1,6 +1,7 @@
 from unittest.mock import MagicMock
 
 import pytest
+
 from fedbiomed.common.constants import (
     DatasetTypes,
     ErrorNumbers,
@@ -100,10 +101,10 @@ def test_fa_job_init(fa_job, fa_job_args, request_args):
 
 
 def test_build_error_msg_explicit_errnum(fa_job):
-    error = fa_job._build_error_msg("Something went wrong", ErrorNumbers.FB313.value)
+    error = fa_job._build_error_msg("Something went wrong", ErrorNumbers.FB313)
     assert isinstance(error, ErrorMessage)
     assert error.extra_msg == "Something went wrong"
-    assert error.errnum == ErrorNumbers.FB313.value
+    assert error.errnum == ErrorNumbers.FB313.name
     assert error.node_id == fa_job._node_id
     assert error.request_id == fa_job._request_id
 
@@ -111,7 +112,7 @@ def test_build_error_msg_explicit_errnum(fa_job):
 def test_build_error_msg_default_errnum(fa_job):
     """Default errnum should be FB313."""
     error = fa_job._build_error_msg("oops")
-    assert error.errnum == ErrorNumbers.FB313.value
+    assert error.errnum == ErrorNumbers.FB313.name
 
 
 # ----------------------------- _build_args_for_dataset --------------
@@ -350,7 +351,7 @@ def test_run_fa_not_allowed(fa_job_args):
     job = FAJob(**fa_job_args)
     reply = job.run()
     assert isinstance(reply, ErrorMessage)
-    assert reply.errnum == ErrorNumbers.FB325.value
+    assert reply.errnum == ErrorNumbers.FB325.name
     assert "not allowed" in reply.extra_msg
 
 
@@ -506,7 +507,7 @@ def test_run_refuses_secagg_against_the_node_policy(
     reply = job.run()
 
     assert isinstance(reply, ErrorMessage)
-    assert reply.errnum == ErrorNumbers.FB325.value
+    assert reply.errnum == ErrorNumbers.FB325.name
 
 
 @pytest.mark.parametrize(
@@ -577,7 +578,7 @@ def test_run_encrypted_path_rejects_out_of_clipping_range(
     reply = job.run()
 
     assert isinstance(reply, ErrorMessage)
-    assert reply.errnum == ErrorNumbers.FB325.value
+    assert reply.errnum == ErrorNumbers.FB325.name
     secagg.scheme.encrypt.assert_not_called()
     # The message names the offending column/stat to help the user...
     assert "income.sum" in reply.extra_msg
@@ -598,7 +599,7 @@ def test_run_encrypted_path_rejects_out_of_clipping_range_unnamed(
     reply = job.run()
 
     assert isinstance(reply, ErrorMessage)
-    assert reply.errnum == ErrorNumbers.FB325.value
+    assert reply.errnum == ErrorNumbers.FB325.name
     secagg.scheme.encrypt.assert_not_called()
     # No name available → no "Offending statistic(s)" clause, just the generic error.
     assert "Offending statistic(s)" not in reply.extra_msg
@@ -621,7 +622,7 @@ def test_run_secagg_round_error_returns_error_message(
     reply = job.run()
 
     assert isinstance(reply, ErrorMessage)
-    assert reply.errnum == ErrorNumbers.FB325.value
+    assert reply.errnum == ErrorNumbers.FB325.name
     assert "context missing" in reply.extra_msg
 
 
@@ -645,7 +646,7 @@ def test_check_clipping_overflow_over_upper_bound(fa_job):
     """A value above clip is reported by its key-path, count is 1."""
     err = fa_job._check_clipping_overflow([1.0, 99.0], [["age"], ["income", "sum"]], 3)
     assert isinstance(err, ErrorMessage)
-    assert err.errnum == ErrorNumbers.FB325.value
+    assert err.errnum == ErrorNumbers.FB325.name
     assert "1 computed analytics value(s)" in err.extra_msg
     assert "income.sum" in err.extra_msg
     assert "99" not in err.extra_msg  # never echo the unencrypted value

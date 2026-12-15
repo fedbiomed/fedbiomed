@@ -262,6 +262,10 @@ class Round:
             )
 
             if not approved:
+                # Tell a plan awaiting or refused approval from an unknown one
+                _, training_plan_ = self.tp_security_manager.check_training_plan_status(
+                    self.training_plan_source, None
+                )
                 if training_plan_ is None:
                     logger.info("Training plan is not registered on this node.")
                     status_msg = "not registered"
