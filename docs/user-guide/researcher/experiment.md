@@ -350,9 +350,11 @@ read it with `exp.random_seed()`, to reproduce a run afterwards.
   initialization of the model, which happens when the training plan is instantiated.
 - **On each node**, the seed is combined with the node ID into a seed specific to that node. A node is seeded the first
   time it trains with a given experiment seed. Afterwards, its random state *continues* from one round to the next:
-  the random numbers it draws (data shuffling, train/test split, dropout, data augmentation, ...) do not repeat across
-  rounds, as if the node trained without interruption. To achieve this, the node saves its random state at the end of
-  each training round, together with the rest of its state (e.g. the optimizer state).
+  the random numbers it draws (data shuffling, dropout, data augmentation, ...) do not repeat across rounds, as if the
+  node trained without interruption. To achieve this, the node saves its random state at the end of each training round,
+  together with the rest of its state (e.g. the optimizer state). The train/test split is also covered by the seed, but
+  by default it is drawn once and then reused in the following rounds, see
+  [model validation](./model-testing-during-federated-training.md).
 
 !!! info "Re-creating the model does not re-seed the researcher"
     On the researcher, the random state continues after the seed is set. If you re-create the model later, for instance
@@ -536,8 +538,9 @@ Running an experiment means starting the training process by sending train reque
   "training_plan_class": "MyTrainingPlan",
   "command": "train",
   "round": <round_number>,
+  "random_seed": <experiment random seed>,
   "aggregator_args": <args>,
-  "aux_vars": [list of auxiliary variables],
+  "optim_aux_var": <optimizer auxiliary variables>,
   "secagg_arguments": {
     "secagg_servkey_id": "secure aggregation server key id",
     "secagg_random": <random number>,
