@@ -57,6 +57,7 @@ nav:
           - "In Depth Experiment Configuration": "./tutorials/advanced/in-depth-experiment-configuration.ipynb"
           - "Training with GPU": "./tutorials/advanced/training-with-gpu.ipynb"
           - "Breakpoints": "./tutorials/advanced/breakpoints.md"
+          - "Random Seed and Reproducibility": "./tutorials/advanced/random-seed.ipynb"
       - Security:
           - "Differential Privacy (DP) with OPACUS": "./tutorials/security/differential-privacy-with-opacus-on-fedbiomed.ipynb"
           - "Local and Central DP Example": "./tutorials/security/non-private-local-central-dp-monai-2d-image-registration.ipynb"
