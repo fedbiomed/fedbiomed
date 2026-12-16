@@ -24,6 +24,7 @@ from fedbiomed.common.certificate_manager import (
     certificate_component_id,
     certificate_expiry,
     certificate_san_names,
+    expiring_certificates,
     generate_certificate,
     generate_component_certificate,
     is_loopback_name,
@@ -32,7 +33,7 @@ from fedbiomed.common.certificate_manager import (
     write_certificate_pair,
 )
 from fedbiomed.common.constants import CERTS_FOLDER_NAME, ComponentType
-from fedbiomed.common.exceptions import FedbiomedCertificateError
+from fedbiomed.common.exceptions import FedbiomedCertificateError, FedbiomedError
 from fedbiomed.common.utils import read_file
 
 _NODE_A = "NODE_4f2c8a10-0e7d-4a11-9c33-8b7f0a1d2e44"
@@ -46,7 +47,7 @@ def _events(security_event, operation):
     """Audit events of one operation recorded by a patched `logger.security_event`.
 
     Filtering by operation is required: `logger` is a singleton, so a patched
-    `security_event` also records the events `DBTable` emits for table access.
+    `security_event` also records the other events of the test.
     """
     return [
         call
@@ -157,7 +158,7 @@ def issued_certificate():
 
 
 # -----------------------------------------------------------------------------
-# CertificateManager over a real TinyDB
+# CertificateManager over a real database
 # -----------------------------------------------------------------------------
 
 
@@ -168,21 +169,15 @@ def test_certificate_manager_initialization(tmp_path, third_party_certificate):
     cm = CertificateManager(
         db_path=db_path, component_type=ComponentType.RESEARCHER.name
     )
-    try:
-        cm.register(
-            certificate=certificate,
-            component_id=_NODE_A,
-        )
-    finally:
-        cm.close()
+    cm.register(
+        certificate=certificate,
+        component_id=_NODE_A,
+    )
 
     reopened = CertificateManager(
         db_path=db_path, component_type=ComponentType.RESEARCHER.name
     )
-    try:
-        assert reopened.get(component_id=_NODE_A)["certificate"] == certificate
-    finally:
-        reopened.close()
+    assert reopened.get(component_id=_NODE_A)["certificate"] == certificate
 
 
 @pytest.mark.parametrize("component_type", ["", "node", "GUI", "RESEARCHER "])
@@ -212,15 +207,12 @@ def test_manager_holds_the_rules_of_the_component_it_was_opened_for(
         str(tmp_path / "researcher.json"), ComponentType.RESEARCHER.name
     )
     node_cm = CertificateManager(str(tmp_path / "node.json"), ComponentType.NODE.name)
-    try:
-        # Stating no host, the certificate is one only a researcher registers
-        researcher_cm.register(certificate=certificate, component_id=_NODE_A)
 
-        with pytest.raises(FedbiomedCertificateError, match="states no host"):
-            node_cm.register(certificate=certificate, component_id=_NODE_A)
-    finally:
-        researcher_cm.close()
-        node_cm.close()
+    # Stating no host, the certificate is one only a researcher registers
+    researcher_cm.register(certificate=certificate, component_id=_NODE_A)
+
+    with pytest.raises(FedbiomedCertificateError, match="states no host"):
+        node_cm.register(certificate=certificate, component_id=_NODE_A)
 
 
 def test_certificate_manager_get(cert_db, third_party_certificate):
@@ -328,16 +320,6 @@ def test_register_certificate_returns_the_recovered_component_id(cert_db):
     )
 
     assert registered == _RESEARCHER_A
-
-
-def test_operations_on_a_closed_manager_raise(tmp_path):
-    """Using a manager whose handle was released is a clear error, not an
-    AttributeError."""
-    cm = CertificateManager(str(tmp_path / "certs.json"), ComponentType.RESEARCHER.name)
-    cm.close()
-
-    with pytest.raises(FedbiomedCertificateError, match="closed"):
-        cm.get(_NODE_A)
 
 
 def _generate_in(certificate_folder):
@@ -532,13 +514,12 @@ def test_expiring_certificates_filters_by_threshold(cert_db):
         )
 
     # Generated cert lasts ~5 years: a wide window catches it, a tight one doesn't
-    assert {
-        c for c, _ in cert_db.researcher_cm.expiring_certificates(within_days=10000)
-    } == {
+    registered = cert_db.researcher_cm.list()
+    assert {c for c, _ in expiring_certificates(registered, within_days=10000)} == {
         _NODE_A,
         _RESEARCHER_A,
     }
-    assert cert_db.researcher_cm.expiring_certificates(within_days=1) == []
+    assert expiring_certificates(registered, within_days=1) == []
 
 
 def test_list_verbose_adds_expires_column(cert_db):
@@ -852,11 +833,9 @@ def cert_db(tmp_path):
     )
     node_cm = CertificateManager(str(tmp_path / "node.json"), ComponentType.NODE.name)
 
-    yield SimpleNamespace(
+    return SimpleNamespace(
         researcher_cm=researcher_cm, node_cm=node_cm, tmp=str(tmp_path)
     )
-    researcher_cm.close()
-    node_cm.close()
 
 
 @pytest.mark.parametrize(
@@ -1272,14 +1251,13 @@ def bundle_env(tmp_path, issued_certificate):
         )
         return pem
 
-    yield SimpleNamespace(
+    return SimpleNamespace(
         cm=cm,
         db_path=db_path,
         register=register,
         # A real (~5 year) certificate, so expiry parsing has something to read.
         real_certificate=issued_certificate,
     )
-    cm.close()
 
 
 def test_bundle_picks_up_hot_added_certificate(bundle_env):
@@ -1297,21 +1275,21 @@ def test_bundle_picks_up_hot_added_certificate(bundle_env):
     assert second.count(b"BEGIN CERTIFICATE") == 2
 
 
-def test_bundle_kept_while_database_is_partially_written(bundle_env):
+def test_bundle_kept_while_database_is_unreadable(bundle_env):
+    """The last bundle read is served until the database reads again."""
     pem_a = bundle_env.register(_NODE_A)
     provider = TrustedCertificateBundle(bundle_env.db_path)
     assert pem_a.encode() in provider()
 
-    # TinyDB writes in place, so a read concurrent with another process
-    # registering a certificate can observe a truncated file.
-    with open(bundle_env.db_path) as file:
+    sqlite_path = os.path.splitext(bundle_env.db_path)[0] + ".sqlite"
+    with open(sqlite_path, "rb") as file:
         content = file.read()
-    with open(bundle_env.db_path, "w") as file:
-        file.write(content[: len(content) // 2])
+    with open(sqlite_path, "wb") as file:
+        file.write(b"not a database" * 1000)
 
     assert pem_a.encode() in provider()
 
-    with open(bundle_env.db_path, "w") as file:
+    with open(sqlite_path, "wb") as file:
         file.write(content)
     pem_b = bundle_env.register(_NODE_B)
     assert pem_b.encode() in provider()
@@ -1387,7 +1365,7 @@ def test_unreadable_certificate_store_is_registered_as_event(bundle_expiry_env):
     provider()
 
     with patch.object(
-        CertificateManager, "list", side_effect=OSError("database is locked")
+        CertificateManager, "list", side_effect=FedbiomedError("database is locked")
     ):
         # The previously loaded bundle is kept
         assert provider() == pem_a.encode()
@@ -1400,7 +1378,7 @@ def test_unreadable_certificate_store_is_registered_as_event(bundle_expiry_env):
 
 def test_absent_certificate_store_reads_as_empty(bundle_expiry_env):
     """A database that was never created reads as an empty bundle, not an error:
-    TinyDB creates it on read, so there is nothing to 'keep'."""
+    it is created when opened, so there is nothing to 'keep'."""
     env = bundle_expiry_env
     provider = TrustedCertificateBundle(f"{env.db_path}.missing")
 
@@ -1445,9 +1423,8 @@ def test_renewed_certificate_is_reported_again(bundle_expiry_env):
     # Certificates are generated with a fixed ~5 year validity, so a renewal
     # cannot be given a distinct expiry date here; script the dates instead.
     renewed = datetime.now(timezone.utc) + timedelta(days=20)
-    with patch.object(
-        CertificateManager,
-        "expiring_certificates",
+    with patch(
+        "fedbiomed.common.certificate_manager.expiring_certificates",
         side_effect=[
             [(_NODE_A, datetime.now(timezone.utc) + timedelta(days=10))],
             [(_NODE_A, renewed)],

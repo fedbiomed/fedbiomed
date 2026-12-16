@@ -16,6 +16,8 @@ from fedbiomed.common.constants import (
     Stats,
     __messaging_protocol_version__,
 )
+from fedbiomed.common.db import get_database
+from fedbiomed.common.db_entries import CertificateEntry
 from fedbiomed.common.exceptions import FedbiomedCertificateError, FedbiomedError
 from fedbiomed.common.message import (
     ErrorMessage,
@@ -210,8 +212,6 @@ def mtls_node_env(mocker, node_env, tmp_path):
         "private_key": key_file,
         "public_key": pem_file,
     }
-    # `certificate_diagnostics` and the credentials build share the manager.
-    certificate_manager.return_value.expiring_certificates.return_value = []
     node_env.certificate_manager = certificate_manager
     node_env.researcher_certificate = _researcher_certificate(tmp_path, "test")
     return node_env
@@ -796,21 +796,20 @@ def diagnostics_env(tmp_path):
         exist to report: a registry can only hold them because it predates the
         rules or was edited by hand.
         """
+        db_path = config.getpath("default", "db")
+        # Opened first in both cases: it creates the table
         manager = CertificateManager(
-            db_path=config.getpath("default", "db"),
-            component_type=config.COMPONENT_TYPE,
+            db_path=db_path, component_type=config.COMPONENT_TYPE
         )
-        try:
-            if hand_written:
-                manager._insert(
-                    certificate=certificate, component_id=component_id, upsert=True
+        if hand_written:
+            with get_database(db_path).transaction() as session:
+                session.merge(
+                    CertificateEntry(component_id=component_id, certificate=certificate)
                 )
-            else:
-                manager.register(
-                    certificate=certificate, component_id=component_id, upsert=True
-                )
-        finally:
-            manager.close()
+        else:
+            manager.register(
+                certificate=certificate, component_id=component_id, upsert=True
+            )
 
     return SimpleNamespace(
         config=config,
@@ -980,9 +979,8 @@ def test_diagnostics_report_a_registered_certificate_by_its_expiry(
     diagnostics_env.register(diagnostics_env.researcher_certificate, "researcher-id")
     expiry = datetime.now(timezone.utc) + timedelta(days=days)
 
-    mocker.patch.object(
-        CertificateManager,
-        "expiring_certificates",
+    mocker.patch(
+        "fedbiomed.node.node.expiring_certificates",
         return_value=[("researcher-id", expiry)],
     )
 

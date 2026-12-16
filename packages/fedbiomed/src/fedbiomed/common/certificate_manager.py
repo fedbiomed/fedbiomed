@@ -1,7 +1,6 @@
 # This file is originally part of Fed-BioMed
 # SPDX-License-Identifier: Apache-2.0
 
-import copy
 import ipaddress
 import os
 import shutil
@@ -14,9 +13,8 @@ from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+from sqlalchemy import select
 from tabulate import tabulate
-from tinydb import Query, TinyDB
-from tinydb.table import Document, Table
 
 from fedbiomed.common.config import Config
 from fedbiomed.common.constants import (
@@ -24,7 +22,8 @@ from fedbiomed.common.constants import (
     ComponentType,
     ErrorNumbers,
 )
-from fedbiomed.common.db import DBTable
+from fedbiomed.common.db import get_database
+from fedbiomed.common.db_entries import CertificateEntry
 from fedbiomed.common.exceptions import FedbiomedCertificateError, FedbiomedError
 from fedbiomed.common.logger import logger
 from fedbiomed.common.utils import read_file
@@ -202,6 +201,20 @@ def certificate_expiry(certificate: Union[bytes, str]) -> Optional[datetime]:
         return None
 
 
+def expiring_certificates(
+    certificates: List[dict], within_days: int
+) -> List[Tuple[str, datetime]]:
+    """`(component_id, expiry)` of the certificates, as `CertificateManager.list`
+    returns them, expiring within `within_days` (or expired), soonest first."""
+    threshold = datetime.now(timezone.utc) + timedelta(days=within_days)
+    expiring = []
+    for doc in certificates:
+        expiry = certificate_expiry(doc["certificate"])
+        if expiry is not None and expiry <= threshold:
+            expiring.append((doc["component_id"], expiry))
+    return sorted(expiring, key=lambda item: item[1])
+
+
 def certificate_fingerprint(certificate: Union[bytes, str]) -> Optional[bytes]:
     """SHA-256 fingerprint of a PEM certificate, or None if unparsable.
 
@@ -371,8 +384,8 @@ class TrustedCertificateBundle:
     certificates to trust (the PEM bundle, as the trusted-certificate source of
     the gRPC server) and, for a certificate a peer presented, which component it is
     registered as. Each call re-reads the certificate database, so certificates
-    registered or deleted after startup take effect without a restart; an absent
-    database reads as no certificate. Thread-safe: called from gRPC handshake threads.
+    registered or deleted after startup take effect without a restart. Thread-safe:
+    called from gRPC handshake threads.
 
     Certificates expiring within `CERTIFICATE_EXPIRY_WARNING_DAYS` are reported
     once each, on the first read after they enter that window.
@@ -381,9 +394,12 @@ class TrustedCertificateBundle:
     def __init__(self, db_path: str):
         """
         Args:
-            db_path: Path of the certificate database.
+            db_path: Path of the researcher's database file, as in its config.
         """
         self._db_path = db_path
+        self._certificate_manager = CertificateManager(
+            db_path=db_path, component_type=ComponentType.RESEARCHER.name
+        )
         self._lock = threading.Lock()
         self._bundle: bytes = b""
         self._component_ids: Dict[bytes, str] = {}
@@ -420,22 +436,12 @@ class TrustedCertificateBundle:
     def _refresh(self) -> None:
         """Re-reads the database. The caller holds the lock.
 
-        The database is written non-atomically by other processes registering
-        certificates, so a read may land on a partially written file. What was
-        last read is kept in that case and the read retried on the next call.
+        When the database cannot be read, e.g. locked by another process past the
+        timeout, what was last read is kept and the read retried on the next call.
         """
         try:
-            certificate_manager = CertificateManager(
-                db_path=self._db_path,
-                component_type=ComponentType.RESEARCHER.name,
-            )
-            try:
-                documents = certificate_manager.list()
-                expiring = certificate_manager.expiring_certificates(
-                    CERTIFICATE_EXPIRY_WARNING_DAYS
-                )
-            finally:
-                certificate_manager.close()
+            documents = self._certificate_manager.list()
+            expiring = expiring_certificates(documents, CERTIFICATE_EXPIRY_WARNING_DAYS)
 
             registrations: Dict[bytes, List[str]] = {}
             for doc in documents:
@@ -476,7 +482,7 @@ class TrustedCertificateBundle:
             )
             self._component_ids = component_ids
             self._warn_expiring(expiring)
-        except (OSError, FedbiomedError) as e:
+        except FedbiomedError as e:
             msg = (
                 f"Could not read certificate database {self._db_path}: {e}. "
                 "Keeping the certificates from the last successful read, if any."
@@ -523,16 +529,17 @@ class CertificateManager:
     that component's. Its type is therefore held here rather than passed at each
     call, so that no caller registers under another component's rules.
 
-    Attrs:
-        _db: TinyDB database to store certificates
-        _component_type: Type of the component the manager belongs to
+    Each public method runs in one transaction of the component's database.
     """
 
+    # Tables this manager owns; the only ones it reads or writes
+    MODELS = (CertificateEntry,)
+
     def __init__(self, db_path: str, component_type: str):
-        """Opens a component's certificate database.
+        """Opens a component's database, creating the missing `MODELS` tables.
 
         Args:
-            db_path: The name of the DB file to connect through TinyDB
+            db_path: Path of the component's database file, as in its config.
             component_type: Type of the component the manager belongs to, `NODE`
                 or `RESEARCHER`.
 
@@ -541,124 +548,35 @@ class CertificateManager:
                 `RESEARCHER`.
         """
         self._component_type: str = _validated_component_type(component_type)
-        self._query: Query = Query()
+        self._database = get_database(db_path)
+        self._database.create_tables(self.MODELS)
 
-        db = TinyDB(db_path)
-        db.table_class = DBTable
-        self._tinydb: Optional[TinyDB] = db
-        self._db: Optional[Table] = db.table("Certificates")
+    def get(self, component_id: str) -> Optional[dict]:
+        """Returns the certificate registered for `component_id`, or None."""
+        with self._database.transaction() as session:
+            entry = session.get(CertificateEntry, component_id)
+            certificate = entry.to_dict() if entry is not None else None
 
-    @property
-    def _table(self) -> Table:
-        if self._db is None:
-            raise FedbiomedCertificateError(
-                f"{ErrorNumbers.FB619.value}: The certificate database is closed."
-            )
-        return self._db
+        return certificate
 
-    def close(self) -> None:
-        """Closes the underlying TinyDB handle and releases the open file."""
-        if self._tinydb is not None:
-            self._tinydb.close()
-            self._tinydb = None
-            self._db = None
+    def delete(self, component_id: str) -> None:
+        """Deletes the certificate registered for `component_id`, if any."""
+        with self._database.transaction() as session:
+            entry = session.get(CertificateEntry, component_id)
+            if entry is None:
+                return
+            # Kept to describe the revoked certificate once the deletion is committed
+            certificate = entry.certificate
+            session.delete(entry)
 
-    def _insert(
-        self,
-        certificate: str,
-        component_id: str,
-        upsert: bool = False,
-    ) -> Union[int, list[int]]:
-        """Writes a certificate into the table, granting it trust.
-
-        The only writer: private so that every registration goes through `register`,
-        which holds the rules a stored certificate must satisfy.
-
-        Args:
-            certificate: Public-key for the FL parties
-            component_id: ID of the component
-            upsert: Update document with new data if it is existing
-
-        Returns:
-            Document ID of inserted certificate
-
-        Raises:
-            FedbiomedCertificateError: component is already registered
-        """
-        certificate_ = self.get(component_id=component_id)
-        if not certificate_:
-            result = self._table.insert(
-                {
-                    "certificate": certificate,
-                    "component_id": component_id,
-                }
-            )
-        elif upsert:
-            result = self._table.upsert(
-                {
-                    "certificate": certificate,
-                    "component_id": component_id,
-                },
-                self._query.component_id == component_id,
-            )
-        else:
-            raise FedbiomedCertificateError(
-                f"{ErrorNumbers.FB619.value}: Component {component_id} already "
-                "registered. Please use `upsert=True` or '--upsert' option through CLI"
-            )
-
-        # Audited here rather than at the callers, so every path that grants trust
-        # is recorded. `replaced` marks an existing pin being overwritten.
         logger.security_event(
-            operation="certificate_registered",
+            operation="certificate_deleted",
             status="success",
             component_id=component_id,
-            replaced=bool(certificate_),
             **certificate_audit_fields(certificate),
         )
 
-        return result
-
-    def get(self, component_id: str) -> Union[dict, None]:
-        """Gets certificate/public key  of given component
-
-        Args:
-            component_id: ID of the component which certificate will be retrieved
-                from DB
-
-        Returns:
-            Certificate, dict like TinyDB document
-        """
-
-        v = self._table.get(self._query.component_id == component_id)
-        return v
-
-    def delete(self, component_id) -> List[int]:
-        """Deletes given component from table
-
-        Args:
-            component_id: Component id
-
-        Returns:
-            The document IDs of deleted certificates
-        """
-
-        # Read before removing: revoking trust is auditable only while the entry
-        # being removed can still be described.
-        document = self.get(component_id=component_id) or {}
-        removed = self._table.remove(self._query.component_id == component_id)
-
-        if removed:
-            logger.security_event(
-                operation="certificate_deleted",
-                status="success",
-                component_id=component_id,
-                **certificate_audit_fields(document.get("certificate", "")),
-            )
-
-        return removed
-
-    def list(self, verbose: bool = False) -> List[Document]:
+    def list(self, verbose: bool = False) -> List[dict]:
         """Lists registered certificates.
 
         Args:
@@ -667,28 +585,25 @@ class CertificateManager:
         Returns:
             List of certificate objects registered in DB
         """
-        certificates = self._table.all()
+        with self._database.transaction() as session:
+            certificates = [
+                entry.to_dict() for entry in session.scalars(select(CertificateEntry))
+            ]
 
         if verbose:
-            to_print = copy.deepcopy(certificates)
-            for doc in to_print:
-                expiry = certificate_expiry(doc.pop("certificate"))
-                doc["expires"] = expiry.strftime("%Y-%m-%d") if expiry else "unknown"
+            to_print = []
+            for doc in certificates:
+                expiry = certificate_expiry(doc["certificate"])
+                to_print.append(
+                    {
+                        "component_id": doc["component_id"],
+                        "expires": expiry.strftime("%Y-%m-%d") if expiry else "unknown",
+                    }
+                )
 
             print(tabulate(to_print, headers="keys"))
 
         return certificates
-
-    def expiring_certificates(self, within_days: int) -> List[Tuple[str, datetime]]:
-        """`(component_id, expiry)` for certs expiring within `within_days` (or
-        expired)."""
-        threshold = datetime.now(timezone.utc) + timedelta(days=within_days)
-        expiring = []
-        for doc in self._table.all():
-            expiry = certificate_expiry(doc["certificate"])
-            if expiry is not None and expiry <= threshold:
-                expiring.append((doc["component_id"], expiry))
-        return sorted(expiring, key=lambda item: item[1])
 
     def register_certificate(
         self,
@@ -805,10 +720,11 @@ class CertificateManager:
                 "register it."
             )
 
-        registering_on_node = self._component_type == ComponentType.NODE.name
-
         # gRPC falls back to the Common Name, which holds the component id, not a host
-        if registering_on_node and not certificate_san_names(certificate):
+        if (
+            self._component_type == ComponentType.NODE.name
+            and not certificate_san_names(certificate)
+        ):
             raise FedbiomedCertificateError(
                 f"{ErrorNumbers.FB619.value}: The certificate states no host: its "
                 "Subject Alternative Name carries no host name and no address, so "
@@ -817,40 +733,27 @@ class CertificateManager:
                 "it at."
             )
 
-        others = [d for d in self.list() if d["component_id"] != component_id]
-
-        # A node communicates with a single researcher, so it holds one certificate
-        if registering_on_node and others:
-            registered = ", ".join(f"`{d['component_id']}`" for d in others)
-            raise FedbiomedCertificateError(
-                f"{ErrorNumbers.FB619.value}: This node already has a certificate "
-                f"registered for {registered}, and the one given belongs to another "
-                f"component, `{component_id}`. A node connects to a single researcher, "
-                "so it holds only that researcher's certificate: to register this one "
-                f"instead, delete the certificate registered for {registered} first. "
-                "Replacing a registered certificate only applies to the same component."
+        # Checked and written in one transaction, so no other registration lands
+        # between the registry rules and the write
+        with self._database.transaction() as session:
+            registered = [
+                entry.to_dict() for entry in session.scalars(select(CertificateEntry))
+            ]
+            replaced = self._check_registry(
+                registered, fingerprint, component_id, upsert
+            )
+            session.merge(
+                CertificateEntry(component_id=component_id, certificate=certificate)
             )
 
-        # A researcher registers one certificate per node, so the same one
-        # under two component ids would identify neither.
-        duplicates = [
-            d["component_id"]
-            for d in others
-            if certificate_fingerprint(d["certificate"]) == fingerprint
-        ]
-        if duplicates:
-            registered = ", ".join(f"`{d}`" for d in duplicates)
-            raise FedbiomedCertificateError(
-                f"{ErrorNumbers.FB619.value}: This certificate is already "
-                f"registered under {registered}, and a certificate identifies a "
-                f"single component. Delete that registration, or register a "
-                f"certificate of its own for `{component_id}`."
-            )
-
-        self._insert(
-            certificate=certificate,
+        # Logged once committed, so every path that grants trust is recorded and
+        # nothing else. `replaced` marks an existing pin being overwritten.
+        logger.security_event(
+            operation="certificate_registered",
+            status="success",
             component_id=component_id,
-            upsert=upsert,
+            replaced=replaced,
+            **certificate_audit_fields(certificate),
         )
 
         # Reported here because a node hears about the researcher certificate it pins
@@ -862,6 +765,68 @@ class CertificateManager:
             )
 
         return component_id
+
+    def _check_registry(
+        self,
+        registered: List[dict],
+        fingerprint: bytes,
+        component_id: str,
+        upsert: bool,
+    ) -> bool:
+        """Checks a registration against the certificates already registered.
+
+        Args:
+            registered: Every certificate registered, as `list` returns them.
+            fingerprint: SHA-256 fingerprint of the certificate to register.
+            component_id: ID of the component the certificate is registered for.
+            upsert: Whether a certificate registered for that component is replaced.
+
+        Returns:
+            Whether the registration replaces the component's certificate.
+
+        Raises:
+            FedbiomedCertificateError: on a node, another component's certificate is
+                registered; the certificate is registered under another component
+                id; or the component is registered and `upsert` is not set.
+        """
+        others = [d for d in registered if d["component_id"] != component_id]
+
+        # A node communicates with a single researcher, so it holds one certificate
+        if self._component_type == ComponentType.NODE.name and others:
+            names = ", ".join(f"`{d['component_id']}`" for d in others)
+            raise FedbiomedCertificateError(
+                f"{ErrorNumbers.FB619.value}: This node already has a certificate "
+                f"registered for {names}, and the one given belongs to another "
+                f"component, `{component_id}`. A node connects to a single researcher, "
+                "so it holds only that researcher's certificate: to register this one "
+                f"instead, delete the certificate registered for {names} first. "
+                "Replacing a registered certificate only applies to the same component."
+            )
+
+        # A researcher registers one certificate per node, so the same one
+        # under two component ids would identify neither.
+        duplicates = [
+            d["component_id"]
+            for d in others
+            if certificate_fingerprint(d["certificate"]) == fingerprint
+        ]
+        if duplicates:
+            names = ", ".join(f"`{d}`" for d in duplicates)
+            raise FedbiomedCertificateError(
+                f"{ErrorNumbers.FB619.value}: This certificate is already "
+                f"registered under {names}, and a certificate identifies a "
+                f"single component. Delete that registration, or register a "
+                f"certificate of its own for `{component_id}`."
+            )
+
+        replaced = len(others) < len(registered)
+        if replaced and not upsert:
+            raise FedbiomedCertificateError(
+                f"{ErrorNumbers.FB619.value}: Component {component_id} already "
+                "registered. Please use `upsert=True` or '--upsert' option through CLI"
+            )
+
+        return replaced
 
     @staticmethod
     def generate_self_signed_ssl_certificate(

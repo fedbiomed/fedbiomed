@@ -34,7 +34,7 @@ from .node_management import node_process_manager
 
 
 def _certificate_manager() -> CertificateManager:
-    """Open the node's certificate registry. The caller closes it."""
+    """Open the node's certificate registry."""
     return CertificateManager(
         db_path=config.node_config.getpath("default", "db"),
         component_type=config.node_config.COMPONENT_TYPE,
@@ -70,18 +70,14 @@ def _registered_certificates() -> List[Dict[str, Any]]:
 
     A registered certificate is public, so its text is returned for display too.
     """
-    certificate_manager = _certificate_manager()
-    try:
-        return [
-            {
-                "component_id": document["component_id"],
-                "certificate": document["certificate"],
-                **_certificate_summary(document["certificate"]),
-            }
-            for document in certificate_manager.list()
-        ]
-    finally:
-        certificate_manager.close()
+    return [
+        {
+            "component_id": document["component_id"],
+            "certificate": document["certificate"],
+            **_certificate_summary(document["certificate"]),
+        }
+        for document in _certificate_manager().list()
+    ]
 
 
 def _own_certificate() -> Dict[str, Any]:
@@ -144,16 +140,12 @@ def _status() -> Dict[str, Any]:
 
 def _register(certificate: str, component_id: Optional[str]) -> str:
     """Register a certificate, returning the component it was registered for."""
-    certificate_manager = _certificate_manager()
     # The GUI is handed the certificate itself, so it registers it directly;
     # `register_certificate` is the wrapper for a caller holding a file.
-    try:
-        return certificate_manager.register(
-            certificate=certificate,
-            component_id=component_id,
-        )
-    finally:
-        certificate_manager.close()
+    return _certificate_manager().register(
+        certificate=certificate,
+        component_id=component_id,
+    )
 
 
 @api.route("/certificates/status", methods=["GET"])
@@ -190,8 +182,6 @@ def register_certificate():
         registered_component_id = _register(certificate, component_id)
     except FedbiomedError as exp:
         return error(str(exp)), 400
-    except OSError as exp:
-        return error(f"Could not read the certificate: {exp}"), 500
 
     return response(
         {
@@ -231,16 +221,14 @@ def inspect_certificate():
 @admin_required
 def delete_certificate(component_id: str):
     """Remove a component's certificate from the node's registry."""
-    certificate_manager = _certificate_manager()
     try:
+        certificate_manager = _certificate_manager()
         if not certificate_manager.get(component_id=component_id):
             return error(f"No certificate is registered for {component_id}"), 404
 
         certificate_manager.delete(component_id=component_id)
     except FedbiomedError as exp:
         return error(f"Could not delete the certificate: {exp}"), 400
-    finally:
-        certificate_manager.close()
 
     return response(
         {"component_id": component_id, "requires_restart": _restart_required()},
