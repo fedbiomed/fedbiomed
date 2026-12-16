@@ -119,6 +119,7 @@ touch:
 
 - Add a unit test for every bug fix and for any new code (see the unittest and mock conventions in `packages/fedbiomed/tests/README.md`).
 - Check changes are covered in end-to-end test, if not add a case where it is covered. 
+- Use the `test-changes` skill (`.agents/skills/test-changes/`) to check unit, functional and end-to-end coverage, dependency chains between components and version bumps.
 - Update the docs in `docs/` when behaviour or the API changes. Add an API reference page in `docs/developer/api/` for any new module. Ask always verification for docs changes. 
 - Add an entry to `CHANGELOG.md` for the next release.
 - ruff and codespell pass. CI passes, including the docs build.

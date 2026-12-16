@@ -29,7 +29,9 @@ already in context. Don't repeat its rules in the report; cite them.
    - *Version bumps* (`common/constants.py`): message or proto format →
      `__messaging_protocol_version__` + `scripts/protoc.py`; breakpoints →
      `__breakpoints_version__`; config → `__*_config_version__` + `Config.migrate()`;
-     node state, secagg or n2n element formats → their constants.
+     node state, secagg or n2n element formats → their constants. For the full check of
+     version bumps and of researcher ↔ node ↔ GUI dependency chains, follow steps 3–4 of the
+     `test-changes` skill.
    - *Definition of done* from AGENTS.md. Also check the commits: no WIP or micro-commits.
 5. **Cheap checks** on changed files only: `ruff check`, `ruff format --check`, `codespell`,
    and the matching unit test files, one at a time. No E2E unless asked. Report checks that
