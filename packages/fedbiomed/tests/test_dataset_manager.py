@@ -49,11 +49,10 @@ class MinimalDLP:
 
 
 @pytest.fixture
-def db_path(tmp_path):
-    """Path of a node database in `tmp_path`, with the manager's tables."""
-    db_path = str(tmp_path / "node.json")
-    get_database(db_path).create_tables(dm_mod.DatasetManager.MODELS)
-    return db_path
+def db_path(node_db_path):
+    """Path of the node database, with the manager's tables."""
+    get_database(node_db_path).create_tables(dm_mod.DatasetManager.MODELS)
+    return node_db_path
 
 
 def _add_dataset(db_path, dataset_id, **fields):

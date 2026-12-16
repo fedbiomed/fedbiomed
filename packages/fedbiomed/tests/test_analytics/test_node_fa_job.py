@@ -472,7 +472,7 @@ def _make_fa_job(
         **{
             **fa_job_args,
             "request": fa_request,
-            "db": "/tmp/test.json",
+            "db": "/tmp/node.sqlite",
             "secagg_active": secagg_active,
             "force_secagg": force_secagg,
             "secagg_arguments": secagg_arguments,

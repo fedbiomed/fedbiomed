@@ -423,13 +423,13 @@ def test_save_and_read_state_values(monkeypatch, fedcombat_jobs):
 
 @pytest.mark.parametrize("is_harmonization", [True, False])
 def test_step_output_is_derived_from_its_source_and_removed_with_its_file(
-    tmp_path, is_harmonization
+    tmp_path, node_db_path, is_harmonization
 ):
     """With a real registry, as a node runs the steps."""
     source = tmp_path / "source.csv"
     source.write_text("cov1,phen1\n0.0,1.0\n1.0,2.0\n")
     (tmp_path / NODE_DYNAMIC_DATA_FOLDER).mkdir(parents=True)
-    datasets = DatasetManager(str(tmp_path / "node.json"), min_samples=0)
+    datasets = DatasetManager(node_db_path, min_samples=0)
     source_id = datasets.add_database(
         name="source", data_type="csv", tags=["t"], description="d", path=str(source)
     )

@@ -1,8 +1,5 @@
-import copy
-import os
-import tempfile
-import unittest
-from unittest.mock import AsyncMock, MagicMock, patch
+import asyncio
+from unittest.mock import MagicMock
 
 import pytest
 from cryptography.hazmat.backends import default_backend
@@ -23,588 +20,62 @@ from fedbiomed.common.serializer import Serializer
 from fedbiomed.node.requests._overlay import OverlayChannel, _ChannelKeys
 from fedbiomed.transport.controller import GrpcController
 
-
-class TestNodeRequestsChannelKeys(unittest.IsolatedAsyncioTestCase, unittest.TestCase):
-    """Test for node overlay communications module channel keys handling"""
-
-    def setUp(self):
-        self.asyncio_event_patch = patch(
-            "fedbiomed.node.requests._overlay.asyncio.Event", autospec=True
-        )
-        self.channel_manager_patch = patch(
-            "fedbiomed.node.requests._overlay.ChannelManager", autospec=True
-        )
-        self.asyncio_waitfor_patch = patch(
-            "fedbiomed.node.requests._overlay.asyncio.wait_for"
-        )
-
-        self.asyncio_event_mock = self.asyncio_event_patch.start()
-        self.channel_manager_mock = self.channel_manager_patch.start()
-        self.asyncio_waitfor_mock = self.asyncio_waitfor_patch.start()
-
-        # `asyncio.wait_for` is mocked and so never awaits its argument; make the
-        # mocked `Event.wait()` return a plain value instead of a coroutine so it
-        # is not reported as an un-awaited coroutine.
-        self.asyncio_event_mock.return_value.wait = MagicMock()
-
-        self.grpc_controller_mock = MagicMock(spec=GrpcController)
-
-        self.inner_message = InnerMessage(
-            node_id="my node id",
-            dest_node_id="my dest node id",
-        )
-
-        self.temp_dir = tempfile.TemporaryDirectory()
-        self.db = os.path.join(self.temp_dir.name, "test.json")
-
-        self.overlay_channel = OverlayChannel(
-            db=self.db, node_id="test-node-id", grpc_client=self.grpc_controller_mock
-        )
-
-        self.private_key = DHKey()
-        # needs to be 32 bytes long for ChaCha20
-        self.derived_key = b"k" * 32
-
-        self.channel_keys = _ChannelKeys(db=self.db)
-
-    def tearDown(self):
-        self.temp_dir.cleanup()
-        self.channel_manager_patch.stop()
-        self.asyncio_event_patch.stop()
-        self.asyncio_waitfor_patch.stop()
-
-    async def test_channel_keys_01_basic(self):
-        """Basic operations on channel keys object"""
-
-        # prepare
-        node1 = "node1"
-        node2 = "node2"
-        request1 = "request1"
-        request2 = "request2"
-        channel_keys2 = self.overlay_channel._channel_keys
-
-        # action
-        with patch("fedbiomed.node.requests._overlay.logger.debug") as logger_debug:
-            local_key1a, distant_key1a = await self.channel_keys.get_keys(node1)
-            await self.channel_keys.add_pending_request(node1, request1)
-            set1 = await self.channel_keys.set_distant_key(
-                node1, self.private_key.export_public_key(), request1
-            )
-            local_key1b, distant_key1b = await self.channel_keys.get_keys(node1)
-            local_public1 = await self.channel_keys.get_local_public_key(node1)
-
-            local_key2a, distant_key2a = await channel_keys2.get_keys(node2)
-            await channel_keys2.add_pending_request(node2, request2)
-            set2 = await self.overlay_channel.set_distant_key(
-                node2, self.private_key.export_public_key(), request2
-            )
-            local_key2b, distant_key2b = await channel_keys2.get_keys(node2)
-            local_public2 = await self.overlay_channel.get_local_public_key(node2)
-
-            set3 = await self.channel_keys.set_distant_key(
-                "non existing node",
-                self.private_key.export_public_key(),
-                "any request",
-            )
-
-        # test
-        self.assertEqual(local_key1a, local_key1b)
-        self.assertEqual(distant_key1a, None)
-        self.assertTrue(set1)
-        self.assertEqual(
-            distant_key1b.export_public_key(),
-            self.private_key.export_public_key(),
-        )
-        self.assertEqual(local_public1, local_key1a.export_public_key())
-
-        self.assertEqual(local_key2a, local_key2b)
-        self.assertEqual(distant_key2a, None)
-        self.assertTrue(set2)
-        self.assertEqual(
-            distant_key2b.export_public_key(),
-            self.private_key.export_public_key(),
-        )
-        self.assertEqual(local_public2, local_key2a.export_public_key())
-
-        self.assertFalse(set3)
-        debug_messages = [call.args[0] for call in logger_debug.call_args_list]
-        self.assertTrue(
-            any("Creating node-to-node channel state" in msg for msg in debug_messages)
-        )
-        self.assertTrue(
-            any(
-                "Registered pending node-to-node channel request" in msg
-                for msg in debug_messages
-            )
-        )
-        self.assertTrue(any("Stored distant node key" in msg for msg in debug_messages))
-        self.assertTrue(
-            any("Ignoring distant node key update" in msg for msg in debug_messages)
-        )
-
-    async def test_channel_keys_02_wait_ready_channel(self):
-        """Test channel keys object wait_ready_channel"""
-        # prepare
-        node_id = "any node"
-        await self.channel_keys.get_keys(node_id)
-
-        # 1. completes before timeout
-        is_ready = await self.channel_keys.wait_ready_channel(node_id)
-        self.assertTrue(is_ready)
-
-        # 2. timeout before completes
-        self.asyncio_waitfor_mock.side_effect = TimeoutError
-        is_ready = await self.channel_keys.wait_ready_channel(node_id)
-        self.assertFalse(is_ready)
-
-    async def test_channel_keys_03_init_load_keys(self):
-        """Test channel keys object constructor reloading keys"""
-        # prepare
-        node1 = "node1"
-        node2 = "node2"
-        self.channel_manager_mock.return_value.list.return_value = [node1, node2]
-        self.channel_manager_mock.return_value.get.return_value = {
-            "local_key": self.private_key.export_private_key()
-        }
-
-        # need to re-instantiate after mocking
-        channel_keys = _ChannelKeys(self.db)
-
-        # action
-        kn1 = await channel_keys.get_local_public_key(node1)
-        kn2 = await channel_keys.get_local_public_key(node2)
-        kn3 = await channel_keys.get_local_public_key("other node")
-
-        # check
-        self.assertEqual(kn1, self.private_key.export_public_key())
-        self.assertEqual(kn2, self.private_key.export_public_key())
-        self.assertNotEqual(kn3, self.private_key.export_public_key())
-
-
-class TestNodeRequestsOverlayChannel(
-    unittest.IsolatedAsyncioTestCase, unittest.TestCase
-):
-    """Test for node overlay communications module"""
-
-    def setUp(self):
-        self.asyncio_event_patch = patch(
-            "fedbiomed.node.requests._overlay.asyncio.Event", autospec=True
-        )
-        self.channel_manager_patch = patch(
-            "fedbiomed.node.requests._overlay.ChannelManager", autospec=True
-        )
-        self.dhkey_agreement_patch = patch(
-            "fedbiomed.node.requests._overlay.DHKeyAgreement.agree"
-        )
-        self.asyncio_waitfor_patch = patch(
-            "fedbiomed.node.requests._overlay.asyncio.wait_for"
-        )
-
-        self.asyncio_event_mock = self.asyncio_event_patch.start()
-        self.channel_manager_mock = self.channel_manager_patch.start()
-        self.dhkey_agreement_mock = self.dhkey_agreement_patch.start()
-        self.asyncio_waitfor_mock = self.asyncio_waitfor_patch.start()
-
-        self.grpc_controller_mock = MagicMock(spec=GrpcController)
-
-        self.inner_message = InnerMessage(
-            node_id="my node id",
-            dest_node_id="my dest node id",
-        )
-
-        self.temp_dir = tempfile.TemporaryDirectory()
-        self.db = os.path.join(self.temp_dir.name, "test.json")
-
-        self.overlay_channel = OverlayChannel(
-            node_id="test-node-id", db=self.db, grpc_client=self.grpc_controller_mock
-        )
-        self.private_key = DHKey()
-        self.public_key = DHKey(public_key_pem=self.private_key.export_public_key())
-
-        # needs to be 32 bytes long for ChaCha20
-        self.derived_key = b"k" * 32
-        self.dhkey_agreement_mock.return_value = self.derived_key
-        self.overlay_channel._setup_or_use_channel_keys = AsyncMock(
-            return_value=(self.private_key, self.public_key, self.derived_key)
-        )
-
-    def tearDown(self):
-        self.temp_dir.cleanup()
-        self.channel_manager_patch.stop()
-        self.asyncio_event_patch.stop()
-        self.dhkey_agreement_patch.stop()
-        self.asyncio_waitfor_patch.stop()
-
-    async def test_overlay_01_format_out_in(self):
-        """Test outgoing + incoming plaintext channel setup formatting."""
-        # prepare
-        researcher_id = "my dummy researched id"
-        node_id = "my node id"
-        dest_node_id = "my dest node id"
-        src_message = ChannelSetupReply(
-            node_id=node_id,
-            dest_node_id=dest_node_id,
-            request_id="my request id",
-            public_key=self.private_key.export_public_key(),
-        )
-
-        # 1. correct message
-
-        # action
-        with patch("fedbiomed.node.requests._overlay.logger.debug") as logger_debug:
-            payload, salt, nonce = await self.overlay_channel.format_outgoing_overlay(
-                src_message, researcher_id, setup=True
-            )
-            overlay_message = OverlayMessage(
-                researcher_id=researcher_id,
-                node_id=node_id,
-                dest_node_id=dest_node_id,
-                overlay=payload,
-                setup=True,
-                salt=salt,
-                nonce=nonce,
-            )
-            dest_message = await self.overlay_channel.format_incoming_overlay(
-                overlay_message
-            )
-
-        # check
-        self.assertEqual(Serializer.loads(payload), src_message.to_dict())
-        self.assertEqual(salt, b"")
-        self.assertEqual(nonce, b"")
-        self.overlay_channel._setup_or_use_channel_keys.assert_not_awaited()
-        self.assertIsInstance(dest_message, InnerMessage)
-        self.assertEqual(
-            set(src_message.get_dict().keys()), set(dest_message.get_dict().keys())
-        )
-        for k in src_message.get_dict().keys():
-            self.assertEqual(src_message.get_param(k), dest_message.get_param(k))
-        debug_messages = [call.args[0] for call in logger_debug.call_args_list]
-        self.assertTrue(
-            any("Formatting outgoing overlay message" in msg for msg in debug_messages)
-        )
-        self.assertTrue(
-            any(
-                "Formatted outgoing plaintext channel setup payload" in msg
-                for msg in debug_messages
-            )
-        )
-        self.assertTrue(
-            any("Formatting incoming overlay message" in msg for msg in debug_messages)
-        )
-        self.assertTrue(
-            any("Validated incoming overlay message" in msg for msg in debug_messages)
-        )
-
-        # 2. node_id mismatch
-        overlay_message.node_id = "another node id"
-        with self.assertRaises(FedbiomedNodeToNodeError):
-            await self.overlay_channel.format_incoming_overlay(overlay_message)
-
-        # 3. dest_node_id mismatch
-        overlay_message.node_id = node_id
-        overlay_message.dest_node_id = "another dest node id"
-        with self.assertRaises(FedbiomedNodeToNodeError):
-            await self.overlay_channel.format_incoming_overlay(overlay_message)
-
-    async def test_overlay_02_format_outgoing_failure_arguments(self):
-        """Test outgoing formatting function failure because of bad arguments"""
-        # prepare
-        messages = [Message(), {"command": "key-request"}, False, 3]
-
-        # action + check
-        for m in messages:
-            with self.assertRaises(FedbiomedNodeToNodeError):
-                await self.overlay_channel.format_outgoing_overlay(
-                    m, "dummy_researcher_id"
-                )
-
-        with self.assertRaises(FedbiomedNodeToNodeError):
-            await self.overlay_channel.format_outgoing_overlay(
-                KeyRequest(
-                    node_id="node-1",
-                    dest_node_id="node-2",
-                    request_id="request-1",
-                    secagg_id="secagg-1",
-                ),
-                "dummy_researcher_id",
-                setup=True,
-            )
-
-    async def test_overlay_03_format_incoming_failure_arguments(self):
-        """Test incoming formatting function failure because of bad arguments"""
-        # prepare
-        messages = [
-            3,
-            [b"4"],
-            {"3": 4},
-            InnerMessage(
-                node_id="src node",
-                dest_node_id="dest node",
-            ),
-        ]
-
-        # action + check
-        for m in messages:
-            with self.assertRaises(FedbiomedNodeToNodeError):
-                await self.overlay_channel.format_incoming_overlay(m)
-
-    async def test_overlay_04_format_incoming_failure_decrypt(self):
-        """Test incoming formatting failure for malformed plaintext setup."""
-        # prepare
-        payload = b"123456123456123456"
-        overlay_message = OverlayMessage(
-            researcher_id="any unique id",
-            node_id="another unique id",
-            dest_node_id="dest node unique id",
-            overlay=payload,
-            setup=True,
-            salt=b"",
-            nonce=b"",
-        )
-
-        # action + check
-        with self.assertRaises(FedbiomedNodeToNodeError):
-            await self.overlay_channel.format_incoming_overlay(overlay_message)
-
-    async def test_overlay_05_format_incoming_failure_bad_message_content(self):
-        """Test incoming formatting function failure bad encrypted message content"""
-        # prepare
-        signed = Serializer.dumps(
-            {
-                "message": self.inner_message.get_dict(),
-                # intentionally forget to add signature field
-            }
-        )
-        nonce = b"0123456789abcdef"
-        salt = b"12345abcde"
-        node_id = "another unique id"
-        dest_node_id = "dest node unique id"
-
-        encryptor = Cipher(
-            algorithms.ChaCha20(self.derived_key, nonce),
-            mode=None,
-            backend=default_backend(),
-        ).encryptor()
-        payload = encryptor.update(signed) + encryptor.finalize()
-        overlay_message = OverlayMessage(
-            researcher_id="any unique id",
-            node_id=node_id,
-            dest_node_id=dest_node_id,
-            overlay=payload,
-            setup=False,
-            salt=salt,
-            nonce=nonce,
-        )
-
-        # action + check
-        with self.assertRaises(FedbiomedNodeToNodeError):
-            await self.overlay_channel.format_incoming_overlay(overlay_message)
-
-    async def test_overlay_06_format_incoming_failure_bad_message_signature(self):
-        """Test incoming formatting function failure bad encrypted message signature"""
-        # prepare
-        nonce = b"0123456789abcdef"
-        salt = b"12345abcde"
-        inner_message_modified = copy.deepcopy(self.inner_message)
-        inner_message_modified.node_id = "different node id"
-
-        signed = Serializer.dumps(
-            {
-                "message": self.inner_message.to_dict(),
-                "signature": self.private_key.private_key.sign(
-                    Serializer.dumps(inner_message_modified.to_dict()),
-                    ec.ECDSA(hashes.SHA256()),
-                ),
-            }
-        )
-        encryptor = Cipher(
-            algorithms.ChaCha20(self.derived_key, nonce),
-            mode=None,
-            backend=default_backend(),
-        ).encryptor()
-        payload = encryptor.update(signed) + encryptor.finalize()
-        overlay_message = OverlayMessage(
-            researcher_id="any unique id",
-            node_id=self.inner_message.node_id,
-            dest_node_id=self.inner_message.dest_node_id,
-            overlay=payload,
-            setup=False,
-            salt=salt,
-            nonce=nonce,
-        )
-
-        # action + check
-        with self.assertRaises(FedbiomedNodeToNodeError):
-            await self.overlay_channel.format_incoming_overlay(overlay_message)
-
-    async def test_overlay_07_format_out_in_encrypted(self):
-        """Test formatting an application message over established channel keys."""
-        src_message = KeyRequest(
-            node_id="my node id",
-            dest_node_id="my dest node id",
-            request_id="my request id",
-            secagg_id="my secagg id",
-        )
-
-        payload, salt, nonce = await self.overlay_channel.format_outgoing_overlay(
-            src_message, "my researcher"
-        )
-        overlay_message = OverlayMessage(
-            researcher_id="my researcher",
-            node_id=src_message.node_id,
-            dest_node_id=src_message.dest_node_id,
-            overlay=payload,
-            setup=False,
-            salt=salt,
-            nonce=nonce,
-        )
-        dest_message = await self.overlay_channel.format_incoming_overlay(
-            overlay_message
-        )
-
-        self.assertEqual(len(salt), 32)
-        self.assertEqual(len(nonce), 16)
-        self.assertEqual(dest_message.to_dict(), src_message.to_dict())
-        self.assertEqual(self.overlay_channel._setup_or_use_channel_keys.await_count, 2)
-
-    async def test_overlay_08_setup_or_use_channel_keys(self):
-        """Test key setup function for n2n channels"""
-
-        # prepare
-        distant_node_id = "my distant node"
-        researcher_id = "my_researcher"
-        salt = b"1" * 32
-
-        # 1. receive distant node's key
-
-        channel_keys_patch = patch(
-            "fedbiomed.node.requests._overlay._ChannelKeys", autospec=True
-        )
-        channel_keys_mock = channel_keys_patch.start()
-        channel_keys_mock.return_value.get_keys.side_effect = [
-            # for case 1.
-            (self.private_key, None),
-            (self.private_key, self.private_key),
-            # for case 2.
-            (self.private_key, None),
-            (self.private_key, self.private_key),
-        ]
-        # need to re-instantiate for mock to be active
-        self.overlay_channel = OverlayChannel(
-            self.db, "test-node", self.grpc_controller_mock
-        )
-
-        # action
-        (
-            local_key,
-            distant_key,
-            derived_key,
-        ) = await self.overlay_channel._setup_or_use_channel_keys(
-            distant_node_id, researcher_id, salt
-        )
-
-        # test
-        self.assertEqual(
-            local_key.export_public_key(), self.private_key.export_public_key()
-        )
-        self.assertEqual(
-            distant_key.export_public_key(),
-            self.private_key.export_public_key(),
-        )
-        self.assertEqual(derived_key, self.derived_key)
-
-        # 2. don't receive distant node's key
-
-        # prepare
-        channel_keys_mock.return_value.wait_ready_channel.return_value = False
-
-        # action
-        with self.assertRaises(FedbiomedNodeToNodeError):
-            (
-                local_key,
-                distant_key,
-                derived_key,
-            ) = await self.overlay_channel._setup_or_use_channel_keys(
-                distant_node_id, researcher_id, salt
-            )
-
-        # clean
-        channel_keys_patch.stop()
-
-    async def test_overlay_10_setup_rejects_encryption_parameters(self):
-        """Test plaintext setup rejects legacy encrypted-envelope parameters."""
-        message = ChannelSetupRequest(
-            node_id="node-1", dest_node_id="node-2", request_id="request-1"
-        )
-        overlay_message = OverlayMessage(
-            researcher_id="researcher",
-            node_id=message.node_id,
-            dest_node_id=message.dest_node_id,
-            overlay=Serializer.dumps(message.to_dict()),
-            setup=True,
-            salt=b"legacy salt",
-            nonce=b"legacy nonce",
-        )
-
-        with self.assertRaises(FedbiomedNodeToNodeError):
-            await self.overlay_channel.format_incoming_overlay(overlay_message)
+_MODULE = "fedbiomed.node.requests._overlay"
+_NODES = ("node-1", "node-2")
+_KEY_REQUEST = KeyRequest(
+    node_id="node-1", dest_node_id="node-2", request_id="request-1", secagg_id="s-1"
+)
+_SETUP_REQUEST = ChannelSetupRequest(
+    node_id="node-1", dest_node_id="node-2", request_id="request-1"
+).to_dict()
+_SETUP_REQUEST_PAYLOAD = Serializer.dumps(_SETUP_REQUEST)
+_NONCE = b"n" * 16
 
 
 @pytest.fixture
-def overlay_channel(mocker, tmp_path):
-    mocker.patch("fedbiomed.node.requests._overlay.ChannelManager", autospec=True)
-    return OverlayChannel(
-        node_id="node-2",
-        db=str(tmp_path / "node.db"),
-        grpc_client=MagicMock(spec=GrpcController),
-    )
+def grpc_clients():
+    return {node_id: MagicMock(spec=GrpcController) for node_id in _NODES}
 
 
-def _overlay_message(overlay: bytes, setup: bool, nonce: bytes = b"") -> OverlayMessage:
-    return OverlayMessage(
-        researcher_id="researcher",
-        node_id="node-1",
-        dest_node_id="node-2",
-        overlay=overlay,
-        setup=setup,
-        salt=b"salt" if not setup else b"",
-        nonce=nonce,
-    )
+@pytest.fixture
+def nodes(grpc_clients, tmp_path):
+    """Channels of two nodes, each setup request answered by the peer's public key.
+
+    A request to any other node gets no answer.
+    """
+    channels = {
+        node_id: OverlayChannel(node_id, str(tmp_path / f"{node_id}.sqlite"), grpc)
+        for node_id, grpc in grpc_clients.items()
+    }
+
+    def send(overlay_msg):
+        async def answer(peer):
+            request_id = Serializer.loads(overlay_msg.overlay)["request_id"]
+            public_key = await peer.get_local_public_key(overlay_msg.node_id)
+            await channels[overlay_msg.node_id].set_distant_key(
+                overlay_msg.dest_node_id, public_key, request_id
+            )
+
+        if overlay_msg.dest_node_id in channels:
+            asyncio.create_task(answer(channels[overlay_msg.dest_node_id]))
+
+    for grpc in grpc_clients.values():
+        grpc.send.side_effect = send
+    return channels
 
 
-def _setup_request_without_protocol_version() -> dict:
-    payload = ChannelSetupRequest(
-        node_id="node-1", dest_node_id="node-2", request_id="request-1"
-    ).to_dict()
-    del payload["protocol_version"]
-    return payload
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "payload, error",
-    [
-        ([1, 2], "not a mapping"),
-        (_setup_request_without_protocol_version(), "KeyError.*protocol_version"),
-        ({"node_id": "node-1"}, "does not include valid '__type_message__'"),
-        (
-            KeyRequest(
-                node_id="node-1",
-                dest_node_id="node-2",
-                request_id="request-1",
-                secagg_id="secagg-1",
-            ).to_dict(),
-            "invalid channel setup message type KeyRequest",
-        ),
-    ],
-    ids=["not-a-dict", "missing-field", "no-message-type", "not-a-setup-message"],
-)
-async def test_plaintext_setup_rejects_invalid_payload(overlay_channel, payload, error):
-    message = _overlay_message(Serializer.dumps(payload), setup=True)
-
-    with pytest.raises(FedbiomedNodeToNodeError, match=error):
-        await overlay_channel.format_incoming_overlay(message)
+def _overlay(overlay, salt=b"", nonce=b"", setup=True, **changes):
+    """Overlay from node-1 to node-2; `changes` override its fields."""
+    fields = {
+        "researcher_id": "researcher",
+        "node_id": "node-1",
+        "dest_node_id": "node-2",
+        "overlay": overlay,
+        "setup": setup,
+        "salt": salt,
+        "nonce": nonce,
+    }
+    return OverlayMessage(**{**fields, **changes})
 
 
 def _encrypt(payload: bytes, key: bytes, nonce: bytes) -> bytes:
@@ -614,28 +85,191 @@ def _encrypt(payload: bytes, key: bytes, nonce: bytes) -> bytes:
     return encryptor.update(payload) + encryptor.finalize()
 
 
+def _signed(signing_key: DHKey) -> bytes:
+    message = _KEY_REQUEST.to_dict()
+    signature = signing_key.private_key.sign(
+        Serializer.dumps(message), ec.ECDSA(hashes.SHA256())
+    )
+    return Serializer.dumps({"message": message, "signature": signature})
+
+
+@pytest.mark.asyncio
+async def test_channel_keys_set_for_pending_requests_only(nodes):
+    channel, peer_key = nodes["node-1"], DHKey().export_public_key()
+    keys = channel._channel_keys
+
+    local_key, distant_key = await keys.get_keys("node-2")
+    await keys.add_pending_request("node-2", "request-1")
+    unexpected = await channel.set_distant_key("node-2", peer_key, "request-2")
+    pending = await channel.set_distant_key("node-2", peer_key, "request-1")
+    unknown_node = await channel.set_distant_key("node-3", peer_key, "request-1")
+
+    assert distant_key is None
+    assert (unexpected, pending, unknown_node) == (False, True, False)
+    same_local_key, distant_key = await keys.get_keys("node-2")
+    assert same_local_key is local_key
+    assert distant_key.export_public_key() == peer_key
+    public_key = await channel.get_local_public_key("node-2")
+    assert public_key == local_key.export_public_key()
+
+
+@pytest.mark.asyncio
+async def test_channel_local_keys_reloaded_from_database(node_db_path):
+    public_key = await _ChannelKeys(node_db_path).get_local_public_key("node-2")
+
+    reloaded = _ChannelKeys(node_db_path)
+
+    assert await reloaded.get_local_public_key("node-2") == public_key
+    assert await reloaded.get_local_public_key("node-3") != public_key
+
+
+@pytest.mark.asyncio
+async def test_encrypted_message_round_trip(nodes, grpc_clients):
+    """Each node sets up its side of the channel once, then reuses it."""
+    for _ in range(2):
+        payload, salt, nonce = await nodes["node-1"].format_outgoing_overlay(
+            _KEY_REQUEST, "researcher"
+        )
+        received = await nodes["node-2"].format_incoming_overlay(
+            _overlay(payload, salt, nonce, setup=False)
+        )
+
+        assert (len(salt), len(nonce)) == (32, 16)
+        assert received.to_dict() == _KEY_REQUEST.to_dict()
+    assert [grpc.send.call_count for grpc in grpc_clients.values()] == [1, 1]
+
+
+@pytest.mark.asyncio
+async def test_silent_peer_refused(nodes, mocker):
+    mocker.patch(f"{_MODULE}.TIMEOUT_NODE_TO_NODE_REQUEST", 0.01)
+    message = InnerMessage(node_id="node-1", dest_node_id="node-3")
+
+    with pytest.raises(FedbiomedNodeToNodeError, match="did not answer"):
+        await nodes["node-1"].format_outgoing_overlay(message, "researcher")
+
+
+@pytest.mark.asyncio
+async def test_setup_message_round_trip_in_plaintext(nodes, grpc_clients):
+    message = ChannelSetupReply(
+        node_id="node-1",
+        dest_node_id="node-2",
+        request_id="request-1",
+        public_key=DHKey().export_public_key(),
+    )
+
+    payload, salt, nonce = await nodes["node-1"].format_outgoing_overlay(
+        message, "researcher", setup=True
+    )
+    received = await nodes["node-2"].format_incoming_overlay(_overlay(payload))
+
+    assert Serializer.loads(payload) == message.to_dict()
+    assert (salt, nonce) == (b"", b"")
+    assert received.get_dict() == message.get_dict()
+    for grpc in grpc_clients.values():
+        grpc.send.assert_not_called()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "overlay, nonce",
+    "message, setup, error",
     [
-        # ChaCha20 needs a 16-byte nonce
-        (b"payload", b"short"),
-        # 0xc1 is never used in MsgPack
-        (_encrypt(b"\xc1", b"k" * 32, b"n" * 16), b"n" * 16),
+        (Message(), False, "not an inner message"),
+        ({"command": "key-request"}, False, "not an inner message"),
+        (False, False, "not an inner message"),
+        (3, False, "not an inner message"),
+        (_KEY_REQUEST, True, "invalid channel setup message type KeyRequest"),
     ],
-    ids=["bad-nonce", "not-msgpack"],
+    ids=["not inner", "dict", "bool", "int", "setup of other message"],
 )
-async def test_encrypted_overlay_rejects_undecryptable_payload(
-    overlay_channel, overlay, nonce
-):
-    overlay_channel._setup_or_use_channel_keys = AsyncMock(
-        return_value=(None, None, b"k" * 32)
+async def test_outgoing_overlay_refused(nodes, message, setup, error):
+    with pytest.raises(FedbiomedNodeToNodeError, match=error):
+        await nodes["node-1"].format_outgoing_overlay(message, "researcher", setup)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "overlay, error",
+    [
+        (3, "not an overlay message"),
+        ([b"4"], "not an overlay message"),
+        ({"3": 4}, "not an overlay message"),
+        (
+            InnerMessage(node_id="node-1", dest_node_id="node-2"),
+            "not an overlay message",
+        ),
+        (_overlay(b"123456123456123456"), "malformed"),
+        (_overlay(Serializer.dumps([1, 2])), "not a mapping"),
+        (
+            _overlay(
+                Serializer.dumps(
+                    {k: v for k, v in _SETUP_REQUEST.items() if k != "protocol_version"}
+                )
+            ),
+            "KeyError.*protocol_version",
+        ),
+        (
+            _overlay(Serializer.dumps({"node_id": "node-1"})),
+            "does not include valid '__type_message__'",
+        ),
+        (
+            _overlay(Serializer.dumps(_KEY_REQUEST.to_dict())),
+            "invalid channel setup message type KeyRequest",
+        ),
+        (
+            _overlay(_SETUP_REQUEST_PAYLOAD, b"salt", _NONCE),
+            "must not contain encryption parameters",
+        ),
+        (_overlay(_SETUP_REQUEST_PAYLOAD, node_id="node-3"), "Source node ID"),
+        (
+            _overlay(_SETUP_REQUEST_PAYLOAD, dest_node_id="node-3"),
+            "Destination node ID",
+        ),
+    ],
+    ids=[
+        "int",
+        "list",
+        "dict",
+        "inner message",
+        "not msgpack",
+        "not a dict",
+        "missing field",
+        "no message type",
+        "not a setup message",
+        "encryption parameters",
+        "other source",
+        "other destination",
+    ],
+)
+async def test_plaintext_overlay_refused(nodes, overlay, error):
+    with pytest.raises(FedbiomedNodeToNodeError, match=error):
+        await nodes["node-2"].format_incoming_overlay(overlay)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "payload, nonce, error",
+    [
+        # 0xc1 is never used in MsgPack
+        (b"\xc1", _NONCE, "cannot decrypt payload"),
+        # ChaCha20 needs a 16-byte nonce
+        (b"payload", b"short", "cannot decrypt payload"),
+        (Serializer.dumps([1, 2]), _NONCE, "bad inner payload format"),
+        (
+            Serializer.dumps({"message": _KEY_REQUEST.to_dict()}),
+            _NONCE,
+            "bad inner payload format",
+        ),
+        (_signed(DHKey()), _NONCE, "cannot verify payload integrity"),
+    ],
+    ids=["not msgpack", "bad nonce", "not a dict", "no signature", "other signer"],
+)
+async def test_encrypted_overlay_refused(nodes, payload, nonce, error):
+    """The payload is encrypted with the channel's key; `nonce` is the one sent."""
+    salt = b"s" * 32
+    _, _, key = await nodes["node-2"]._setup_or_use_channel_keys(
+        "node-1", "researcher", salt
     )
-    message = _overlay_message(overlay, setup=False, nonce=nonce)
+    overlay = _overlay(_encrypt(payload, key, _NONCE), salt, nonce, setup=False)
 
-    with pytest.raises(FedbiomedNodeToNodeError, match="cannot decrypt payload"):
-        await overlay_channel.format_incoming_overlay(message)
-
-
-if __name__ == "__main__":  # pragma: no cover
-    unittest.main()
+    with pytest.raises(FedbiomedNodeToNodeError, match=error):
+        await nodes["node-2"].format_incoming_overlay(overlay)

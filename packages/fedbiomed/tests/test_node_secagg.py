@@ -19,11 +19,6 @@ from fedbiomed.node.secagg._secagg_round import (
 
 
 @pytest.fixture()
-def db(tmp_path):
-    return str(tmp_path / "test.json")
-
-
-@pytest.fixture()
 def mock_skmanager():
     with patch(
         "fedbiomed.node.secagg._secagg_round.SecaggServkeyManager", autospec=True
@@ -68,11 +63,11 @@ def lom_args():
 
 
 def test_secagg_round_force_secagg_without_arguments_raises(
-    db, mock_skmanager, mock_dhmanager
+    node_db_path, mock_skmanager, mock_dhmanager
 ):
     with pytest.raises(FedbiomedError):
         SecaggRound(
-            db=db,
+            db=node_db_path,
             node_id="test-node-id",
             force_secagg=True,
             secagg_active=True,
@@ -82,11 +77,11 @@ def test_secagg_round_force_secagg_without_arguments_raises(
 
 
 def test_secagg_round_secagg_not_active_raises(
-    db, mock_skmanager, mock_dhmanager, jls_args
+    node_db_path, mock_skmanager, mock_dhmanager, jls_args
 ):
     with pytest.raises(FedbiomedError):
         SecaggRound(
-            db=db,
+            db=node_db_path,
             node_id="test-node-id",
             secagg_active=False,
             force_secagg=False,
@@ -96,12 +91,12 @@ def test_secagg_round_secagg_not_active_raises(
 
 
 def test_secagg_round_missing_scheme_raises(
-    db, mock_skmanager, mock_dhmanager, jls_args
+    node_db_path, mock_skmanager, mock_dhmanager, jls_args
 ):
     jls_args.pop("secagg_scheme")
     with pytest.raises(FedbiomedError):
         SecaggRound(
-            db=db,
+            db=node_db_path,
             node_id="test-node-id",
             secagg_active=True,
             force_secagg=True,
@@ -111,12 +106,12 @@ def test_secagg_round_missing_scheme_raises(
 
 
 def test_secagg_round_bad_scheme_value_raises(
-    db, mock_skmanager, mock_dhmanager, jls_args
+    node_db_path, mock_skmanager, mock_dhmanager, jls_args
 ):
     jls_args["secagg_scheme"] = "oops"
     with pytest.raises(FedbiomedError):
         SecaggRound(
-            db=db,
+            db=node_db_path,
             node_id="test-node-id",
             secagg_active=True,
             force_secagg=True,
@@ -125,12 +120,14 @@ def test_secagg_round_bad_scheme_value_raises(
         )
 
 
-def test_secagg_round_jls_instantiation(db, mock_skmanager, mock_dhmanager, jls_args):
+def test_secagg_round_jls_instantiation(
+    node_db_path, mock_skmanager, mock_dhmanager, jls_args
+):
     mock_skmanager.return_value.get.return_value = {
         "parties": ["researcher-1", "node-1", "node-2"]
     }
     secagg_round = SecaggRound(
-        db=db,
+        db=node_db_path,
         node_id="test-node-id",
         secagg_active=True,
         force_secagg=True,
@@ -142,14 +139,14 @@ def test_secagg_round_jls_instantiation(db, mock_skmanager, mock_dhmanager, jls_
 
 
 def test_secagg_round_jls_parties_mismatch_raises(
-    db, mock_skmanager, mock_dhmanager, jls_args
+    node_db_path, mock_skmanager, mock_dhmanager, jls_args
 ):
     mock_skmanager.return_value.get.return_value = {
         "parties": ["researcher-99", "node-1", "node-2"]
     }
     with pytest.raises(FedbiomedError):
         SecaggRound(
-            db=db,
+            db=node_db_path,
             node_id="test-node-id",
             secagg_active=True,
             force_secagg=True,
@@ -159,12 +156,12 @@ def test_secagg_round_jls_parties_mismatch_raises(
 
 
 def test_secagg_round_jls_context_missing_raises(
-    db, mock_skmanager, mock_dhmanager, jls_args
+    node_db_path, mock_skmanager, mock_dhmanager, jls_args
 ):
     mock_skmanager.return_value.get.return_value = None
     with pytest.raises(FedbiomedError):
         SecaggRound(
-            db=db,
+            db=node_db_path,
             node_id="test-node-id",
             secagg_active=True,
             force_secagg=True,
@@ -174,12 +171,12 @@ def test_secagg_round_jls_context_missing_raises(
 
 
 def test_secagg_round_jls_too_few_parties_raises(
-    db, mock_skmanager, mock_dhmanager, jls_args
+    node_db_path, mock_skmanager, mock_dhmanager, jls_args
 ):
     jls_args["parties"] = ["only-one"]
     with pytest.raises(FedbiomedError):
         SecaggRound(
-            db=db,
+            db=node_db_path,
             node_id="test-node-id",
             secagg_active=True,
             force_secagg=True,
@@ -189,12 +186,12 @@ def test_secagg_round_jls_too_few_parties_raises(
 
 
 def test_secagg_round_jls_invalid_clipping_range_raises(
-    db, mock_skmanager, mock_dhmanager, jls_args
+    node_db_path, mock_skmanager, mock_dhmanager, jls_args
 ):
     jls_args["secagg_clipping_range"] = "invalid-type"
     with pytest.raises(FedbiomedError):
         SecaggRound(
-            db=db,
+            db=node_db_path,
             node_id="test-node-id",
             secagg_active=True,
             force_secagg=True,
@@ -203,13 +200,15 @@ def test_secagg_round_jls_invalid_clipping_range_raises(
         )
 
 
-def test_secagg_round_jls_encrypt(db, mock_skmanager, mock_dhmanager, jls_args):
+def test_secagg_round_jls_encrypt(
+    node_db_path, mock_skmanager, mock_dhmanager, jls_args
+):
     mock_skmanager.return_value.get.return_value = {
         "parties": ["researcher-1", "node-1", "node-2"],
         "context": {"server_key": 12345, "biprime": 1156},
     }
     secagg = SecaggRound(
-        db=db,
+        db=node_db_path,
         node_id="test-node-id",
         secagg_active=True,
         force_secagg=True,
@@ -221,10 +220,12 @@ def test_secagg_round_jls_encrypt(db, mock_skmanager, mock_dhmanager, jls_args):
     assert len(result) > 0
 
 
-def test_secagg_round_lom_instantiation(db, mock_skmanager, mock_dhmanager, lom_args):
+def test_secagg_round_lom_instantiation(
+    node_db_path, mock_skmanager, mock_dhmanager, lom_args
+):
     mock_dhmanager.return_value.get.return_value = {"parties": ["node-1", "node-2"]}
     secagg_round = SecaggRound(
-        db=db,
+        db=node_db_path,
         node_id="test-node-id",
         secagg_active=True,
         force_secagg=True,
@@ -235,12 +236,12 @@ def test_secagg_round_lom_instantiation(db, mock_skmanager, mock_dhmanager, lom_
 
 
 def test_secagg_round_lom_context_missing_raises(
-    db, mock_skmanager, mock_dhmanager, lom_args
+    node_db_path, mock_skmanager, mock_dhmanager, lom_args
 ):
     mock_dhmanager.return_value.get.return_value = None
     with pytest.raises(FedbiomedError):
         SecaggRound(
-            db=db,
+            db=node_db_path,
             node_id="test-node-id",
             secagg_active=True,
             force_secagg=True,
@@ -250,12 +251,12 @@ def test_secagg_round_lom_context_missing_raises(
 
 
 def test_secagg_round_lom_parties_mismatch_raises(
-    db, mock_skmanager, mock_dhmanager, lom_args
+    node_db_path, mock_skmanager, mock_dhmanager, lom_args
 ):
     mock_dhmanager.return_value.get.return_value = {"parties": ["no-match"]}
     with pytest.raises(FedbiomedError):
         SecaggRound(
-            db=db,
+            db=node_db_path,
             node_id="test-node-id",
             secagg_active=True,
             force_secagg=True,
@@ -264,13 +265,15 @@ def test_secagg_round_lom_parties_mismatch_raises(
         )
 
 
-def test_secagg_round_lom_encrypt(db, mock_skmanager, mock_dhmanager, lom_args):
+def test_secagg_round_lom_encrypt(
+    node_db_path, mock_skmanager, mock_dhmanager, lom_args
+):
     mock_dhmanager.return_value.get.return_value = {
         "parties": ["node-1", "node-2"],
         "context": {"node-2": random.randbytes(32)},
     }
     secagg_round = SecaggRound(
-        db=db,
+        db=node_db_path,
         node_id="node-1",
         secagg_active=True,
         force_secagg=True,
@@ -305,7 +308,7 @@ def test_secagg_round_lom_encrypt(db, mock_skmanager, mock_dhmanager, lom_args):
 )
 def test_secagg_round_encrypt_forwards_target_range(
     request,
-    db,
+    node_db_path,
     mock_skmanager,
     mock_dhmanager,
     args_fixture,
@@ -318,7 +321,7 @@ def test_secagg_round_encrypt_forwards_target_range(
     request.getfixturevalue(manager_fixture).return_value.get.return_value = get_ret
     with patch(f"fedbiomed.node.secagg._secagg_round.{crypter}") as mock_crypter:
         secagg_round = SecaggRound(
-            db=db,
+            db=node_db_path,
             node_id=node_id,
             secagg_active=True,
             force_secagg=True,
@@ -355,7 +358,7 @@ def test_secagg_round_encrypt_forwards_target_range(
 )
 def test_secagg_round_encrypt_clipping_range_override(
     request,
-    db,
+    node_db_path,
     mock_skmanager,
     mock_dhmanager,
     args_fixture,
@@ -368,7 +371,7 @@ def test_secagg_round_encrypt_clipping_range_override(
     request.getfixturevalue(manager_fixture).return_value.get.return_value = get_ret
     with patch(f"fedbiomed.node.secagg._secagg_round.{crypter}") as mock_crypter:
         secagg_round = SecaggRound(
-            db=db,
+            db=node_db_path,
             node_id=node_id,
             secagg_active=True,
             force_secagg=True,
@@ -387,10 +390,12 @@ def test_secagg_round_encrypt_clipping_range_override(
         assert mock_crypter.return_value.encrypt.call_args.kwargs["clipping_range"] == 3
 
 
-def test_secagg_round_no_secagg_plaintext_path(db, mock_skmanager, mock_dhmanager):
+def test_secagg_round_no_secagg_plaintext_path(
+    node_db_path, mock_skmanager, mock_dhmanager
+):
     """No secagg_arguments and force_secagg=False → plaintext path, use_secagg=False."""
     secagg_round = SecaggRound(
-        db=db,
+        db=node_db_path,
         node_id="node-1",
         secagg_arguments=None,
         secagg_active=False,

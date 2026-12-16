@@ -149,7 +149,6 @@ class _NodeToNodeAsyncRouter:
 
         try:
             self._queue.put_nowait(msg)
-        # FIXME: Never raises QueueFull maxsize=0 by default
         except asyncio.QueueFull as e:
             logger.error(
                 f"{ErrorNumbers.FB324.value}: Failed submitting message to node to node router. "

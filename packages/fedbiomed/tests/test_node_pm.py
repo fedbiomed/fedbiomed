@@ -36,18 +36,13 @@ def _ago(delta: timedelta) -> str:
 
 
 @pytest.fixture
-def db_path(tmp_path):
-    return str(tmp_path / "node_db.json")
-
-
-@pytest.fixture
-def config(mocker, tmp_path, db_path):
+def config(mocker, tmp_path, node_db_path):
     config = mocker.MagicMock()
     config.root = str(tmp_path)
     config.get.side_effect = lambda _section, key: {"id": NODE_ID, "name": "Node 1"}[
         key
     ]
-    config.getpath.return_value = db_path
+    config.getpath.return_value = node_db_path
     return config
 
 
@@ -72,7 +67,7 @@ def popen(mocker):
     )
 
 
-def _save(db_path, **fields):
+def _save(node_db_path, **fields):
     """Saves the process state the managers then find."""
     entry = {
         "node_id": NODE_ID,
@@ -82,13 +77,13 @@ def _save(db_path, **fields):
         "pid": 111,
         **fields,
     }
-    with get_database(db_path).transaction() as session:
+    with get_database(node_db_path).transaction() as session:
         session.add(NodeProcessStateEntry(**entry))
 
 
-def _saved(db_path) -> dict:
+def _saved(node_db_path) -> dict:
     """The saved process state, as is: without the check against the process."""
-    with get_database(db_path).transaction() as session:
+    with get_database(node_db_path).transaction() as session:
         entry = session.get(NodeProcessStateEntry, NODE_ID)
         return entry.to_dict() if entry else None
 
@@ -98,14 +93,14 @@ def _saved(db_path) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def test_new_manager_saves_no_state(manager, db_path):
+def test_new_manager_saves_no_state(manager, node_db_path):
     assert manager.get_status() is State.UNKNOWN
-    assert _saved(db_path) is None
+    assert _saved(node_db_path) is None
 
 
 @pytest.mark.parametrize("background", [True, False], ids=["background", "foreground"])
 def test_start_spawns_the_node_and_saves_its_state(
-    mocker, manager, config, db_path, popen, process_active, background
+    mocker, manager, config, node_db_path, popen, process_active, background
 ):
     mocker.patch("fedbiomed.node.node_pm.utc_iso", return_value="now")
     mocker.patch("fedbiomed.node.node_pm.getpass.getuser", return_value="me")
@@ -143,7 +138,7 @@ def test_start_spawns_the_node_and_saves_its_state(
         "node_args": node_args,
         "background": background,
     }
-    saved = _saved(db_path)
+    saved = _saved(node_db_path)
     if background:
         assert saved == started
     else:
@@ -155,7 +150,7 @@ def test_start_spawns_the_node_and_saves_its_state(
 
 
 def test_start_keeps_nothing_of_the_previous_run(
-    mocker, manager, db_path, popen, process_active
+    mocker, manager, node_db_path, popen, process_active
 ):
     """`merge` copies only the fields `start` sets: any other keeps the previous value."""
     previous = {
@@ -175,20 +170,20 @@ def test_start_keeps_nothing_of_the_previous_run(
     }
     # Fails on a new column, to be filled here
     assert set(previous) == set(NodeProcessStateEntry.__table__.columns.keys())
-    _save(db_path, **previous)
+    _save(node_db_path, **previous)
     mocker.patch("fedbiomed.node.node_pm.utc_iso", return_value="now")
 
     manager.start(node_args={"gpu": False}, background=True)
 
-    saved = _saved(db_path)
+    saved = _saved(node_db_path)
     kept = {key for key, value in previous.items() if saved.get(key) == value}
     assert kept == {"node_id", "node_name"}
 
 
 def test_start_is_ignored_while_the_node_runs(
-    mocker, manager, db_path, popen, process_active
+    mocker, manager, node_db_path, popen, process_active
 ):
-    _save(db_path)
+    _save(node_db_path)
     process_active.return_value = True
     warning = mocker.patch("fedbiomed.node.node_pm.logger.warning")
 
@@ -198,13 +193,13 @@ def test_start_is_ignored_while_the_node_runs(
         "Node process is already running. Ignoring start request."
     )
     popen.assert_not_called()
-    assert _saved(db_path)["pid"] == 111
+    assert _saved(node_db_path)["pid"] == 111
 
 
 def test_forced_start_replaces_a_running_node(
-    mocker, manager, db_path, popen, process_active
+    mocker, manager, node_db_path, popen, process_active
 ):
-    _save(db_path, started_at="before")
+    _save(node_db_path, started_at="before")
     process_active.return_value = True
     warning = mocker.patch("fedbiomed.node.node_pm.logger.warning")
 
@@ -215,7 +210,7 @@ def test_forced_start_replaces_a_running_node(
         "The previous node process might not have closed properly; "
         "this may cause a process leak."
     )
-    saved = _saved(db_path)
+    saved = _saved(node_db_path)
     assert saved["pid"] == 12345
     assert saved["started_at"] != "before"
 
@@ -250,9 +245,9 @@ def test_start_runs_the_node_when_its_state_cannot_be_saved(
     ids=["terminated", "killed", "survives_kill"],
 )
 def test_stop_terminates_the_node_and_saves_its_exit(
-    mocker, manager, db_path, process_active, wait, exit_code, killed
+    mocker, manager, node_db_path, process_active, wait, exit_code, killed
 ):
-    _save(db_path, started_at="before")
+    _save(node_db_path, started_at="before")
     process_active.return_value = True
     process = mocker.patch("fedbiomed.node.node_pm.psutil.Process").return_value
     process.wait.side_effect = wait
@@ -266,7 +261,7 @@ def test_stop_terminates_the_node_and_saves_its_exit(
     assert record_stop.call_args_list[0] == mocker.call(
         State.STOPPING, reason="test_stop", actor=GUI
     )
-    saved = _saved(db_path)
+    saved = _saved(node_db_path)
     assert (saved["state"], saved["action"], saved["reason"]) == (
         "stopped",
         "stop",
@@ -279,9 +274,9 @@ def test_stop_terminates_the_node_and_saves_its_exit(
 
 
 def test_stop_saves_a_process_that_exited_meanwhile(
-    mocker, manager, db_path, process_active
+    mocker, manager, node_db_path, process_active
 ):
-    _save(db_path)
+    _save(node_db_path)
     process_active.return_value = True
     mocker.patch(
         "fedbiomed.node.node_pm.psutil.Process",
@@ -290,7 +285,7 @@ def test_stop_saves_a_process_that_exited_meanwhile(
 
     manager.stop()
 
-    saved = _saved(db_path)
+    saved = _saved(node_db_path)
     assert (saved["state"], saved["reason"]) == ("stopped", "process_not_found")
 
 
@@ -298,10 +293,10 @@ def test_stop_saves_a_process_that_exited_meanwhile(
     "saved_state", [None, "stopping", "stopped"], ids=["unknown", "stopping", "stopped"]
 )
 def test_stop_is_ignored_unless_the_node_runs(
-    mocker, manager, db_path, process_active, saved_state
+    mocker, manager, node_db_path, process_active, saved_state
 ):
     if saved_state:
-        _save(db_path, state=saved_state)
+        _save(node_db_path, state=saved_state)
     process = mocker.patch("fedbiomed.node.node_pm.psutil.Process")
     warning = mocker.patch("fedbiomed.node.node_pm.logger.warning")
 
@@ -314,10 +309,10 @@ def test_stop_is_ignored_unless_the_node_runs(
 
 
 def test_stop_terminates_the_node_when_its_state_cannot_be_saved(
-    mocker, manager, db_path, process_active
+    mocker, manager, node_db_path, process_active
 ):
     """A database failure is logged, and the node is stopped anyway."""
-    _save(db_path)
+    _save(node_db_path)
     process_active.return_value = True
     process = mocker.patch("fedbiomed.node.node_pm.psutil.Process").return_value
     process.wait.return_value = 0
@@ -359,7 +354,7 @@ def test_stop_terminates_the_node_when_its_state_cannot_be_saved(
 def test_restart_inherits_and_overrides_saved_settings(
     mocker,
     manager,
-    db_path,
+    node_db_path,
     process_active,
     node_args,
     background,
@@ -367,7 +362,7 @@ def test_restart_inherits_and_overrides_saved_settings(
     expected_background,
 ):
     _save(
-        db_path,
+        node_db_path,
         node_args={"gpu": True, "gpu_num": 2, "gpu_only": True, "debug": True},
         background=True,
     )
@@ -417,25 +412,25 @@ def test_restart_uses_cli_defaults_without_saved_state(mocker, manager):
     ],
 )
 def test_status_is_the_saved_state(
-    manager, db_path, process_active, saved_state, active, status
+    manager, node_db_path, process_active, saved_state, active, status
 ):
-    _save(db_path, state=saved_state)
+    _save(node_db_path, state=saved_state)
     process_active.return_value = active
 
     assert manager.get_status() is status
-    assert _saved(db_path)["state"] == saved_state
+    assert _saved(node_db_path)["state"] == saved_state
 
 
 def test_status_saves_a_running_node_whose_process_is_gone(
-    mocker, manager, db_path, process_active
+    mocker, manager, node_db_path, process_active
 ):
     """It crashed, was killed, or the machine restarted."""
-    _save(db_path, exit_code=None)
+    _save(node_db_path, exit_code=None)
     mocker.patch("fedbiomed.node.node_pm.utc_iso", return_value="now")
 
     assert manager.get_status() is State.STOPPED
 
-    saved = _saved(db_path)
+    saved = _saved(node_db_path)
     assert (saved["action"], saved["reason"], saved["stopped_at"]) == (
         "status_check",
         "status_mismatch_detected",
@@ -445,13 +440,13 @@ def test_status_saves_a_running_node_whose_process_is_gone(
 
 
 def test_process_state_is_the_saved_one_outside_any_transaction(
-    manager, db_path, process_active
+    manager, node_db_path, process_active
 ):
-    _save(db_path, state="stopped", actor=GUI, node_args={"gpu": True})
+    _save(node_db_path, state="stopped", actor=GUI, node_args={"gpu": True})
 
     state = manager.get_process_state()
 
-    assert state.to_dict() == _saved(db_path)
+    assert state.to_dict() == _saved(node_db_path)
     assert (state.state, state.node_args) == ("stopped", {"gpu": True})
 
 
@@ -530,9 +525,9 @@ def _connection_state(**kwargs):
     }
 
 
-def _rows(db_path) -> list:
+def _rows(node_db_path) -> list:
     """The saved connection states, oldest first."""
-    with get_database(db_path).transaction() as session:
+    with get_database(node_db_path).transaction() as session:
         return [
             entry.to_dict()
             for entry in session.scalars(
@@ -541,7 +536,7 @@ def _rows(db_path) -> list:
         ]
 
 
-def _save_connection(db_path, **fields):
+def _save_connection(node_db_path, **fields):
     entry = {
         "node_id": NODE_ID,
         "state": "disconnected",
@@ -553,7 +548,7 @@ def _save_connection(db_path, **fields):
         "updated_at": "2026-08-01T10:00:00Z",
         **fields,
     }
-    with get_database(db_path).transaction() as session:
+    with get_database(node_db_path).transaction() as session:
         session.add(NodeConnectionStateEntry(**entry))
 
 
@@ -569,10 +564,10 @@ def _repeat_state(manager, **kwargs):
     )
 
 
-def test_new_connection_manager_saves_no_state(connection_manager, db_path):
+def test_new_connection_manager_saves_no_state(connection_manager, node_db_path):
     assert connection_manager.get_connection_state() is None
     assert connection_manager.get_connection_history() == []
-    assert _rows(db_path) == []
+    assert _rows(node_db_path) == []
 
 
 def test_set_state_saves_the_observed_state(connection_manager):
@@ -606,14 +601,19 @@ def test_each_state_change_is_kept_newest_first(connection_manager):
     assert connection_manager.get_connection_state().id == 3
 
 
-def test_a_change_removes_states_past_retention(connection_manager, db_path):
+def test_a_change_removes_states_past_retention(connection_manager, node_db_path):
     """A node process may run for months."""
-    _save_connection(db_path, operation="old", updated_at=_ago(timedelta(days=31)))
-    _save_connection(db_path, operation="recent", updated_at=_ago(timedelta(days=10)))
+    _save_connection(node_db_path, operation="old", updated_at=_ago(timedelta(days=31)))
+    _save_connection(
+        node_db_path, operation="recent", updated_at=_ago(timedelta(days=10))
+    )
 
     connection_manager.set_state(**_connection_state(operation="node_starting"))
 
-    assert [row["operation"] for row in _rows(db_path)] == ["recent", "node_starting"]
+    assert [row["operation"] for row in _rows(node_db_path)] == [
+        "recent",
+        "node_starting",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -627,22 +627,22 @@ def test_a_change_removes_states_past_retention(connection_manager, db_path):
     ids=["stale", "recent", "within_interval", "past_interval"],
 )
 def test_a_repeated_state_only_refreshes_a_stale_update_time(
-    connection_manager, db_path, age, refresh_interval, refreshed
+    connection_manager, node_db_path, age, refresh_interval, refreshed
 ):
     """An unreachable researcher is reported again every couple of seconds."""
     updated_at = _ago(age)
-    _save_connection(db_path, updated_at=updated_at)
+    _save_connection(node_db_path, updated_at=updated_at)
 
     _repeat_state(connection_manager, **refresh_interval)
 
-    [row] = _rows(db_path)
+    [row] = _rows(node_db_path)
     assert (row["updated_at"] != updated_at) is refreshed
     assert row["started_at"] == "2026-08-01T10:00:00Z"
 
 
-def test_last_error_is_carried_forward(connection_manager, db_path):
+def test_last_error_is_carried_forward(connection_manager, node_db_path):
     _save_connection(
-        db_path,
+        node_db_path,
         state="failed",
         reason="handshake failed",
         last_error="handshake failed",
@@ -719,14 +719,14 @@ def test_channel_report_reaches_the_manager(connection_manager):
 
 
 @pytest.fixture
-def node_process(mocker, tmp_path):
+def node_process(mocker, node_db_path):
     """Mocked `Node` class, on a configuration whose database is in `tmp_path`."""
     config = mocker.patch(
         "fedbiomed.node.node_pm.NodeConfig", autospec=True
     ).return_value
     config.get.return_value = "test-node"
     config.getbool.return_value = False
-    config.getpath.return_value = str(tmp_path / "node_db.json")
+    config.getpath.return_value = node_db_path
     # Keeps pytest's own Ctrl+C handling; the handlers are kept by signal number
     signal_handlers = {}
     mocker.patch(
