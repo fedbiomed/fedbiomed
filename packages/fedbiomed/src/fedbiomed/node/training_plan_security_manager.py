@@ -323,7 +323,7 @@ class TrainingPlanSecurityManager:
             logger.error(f"Error while training plan approval request {exp}")
             reply.update(
                 {
-                    "message": "Can not check whether training plan has already be registered or not due to error",
+                    "message": "Can not check whether training plan has already been registered or not due to error",
                     "success": False,
                 }
             )
