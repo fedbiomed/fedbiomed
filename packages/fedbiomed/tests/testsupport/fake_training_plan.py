@@ -7,6 +7,7 @@ from unittest import mock
 import torch
 from fedbiomed.common.constants import TrainingPlans
 from fedbiomed.common.datamanager import DataManager
+from fedbiomed.common.dataset import Dataset as FedbiomedDataset
 from fedbiomed.common.models import Model
 from fedbiomed.common.optimizers import BaseOptimizer
 from fedbiomed.common.training_plans import (
@@ -134,6 +135,29 @@ class FakeModel(BaseTrainingPlan):
 
     def testing_routine(self, metric, history_monitor, before_train: bool):
         pass
+
+
+class FakeSamples(FedbiomedDataset):
+    """Five samples, loaded from nowhere."""
+
+    def load(self, root, to_format, **kwargs):
+        pass
+
+    def __len__(self):
+        return 5
+
+    def __getitem__(self, idx):
+        return torch.tensor([float(idx)]), torch.tensor(1.0)
+
+
+class FakeDataPlan(FakeModel):
+    """`FakeModel` training on `FakeSamples` with the PyTorch data manager."""
+
+    def type(self):
+        return TrainingPlans.TorchTrainingPlan
+
+    def training_data(self):
+        return DataManager(dataset=FakeSamples())
 
 
 class FakeTorchTrainingPlan(FakeModel, TorchTrainingPlan):
