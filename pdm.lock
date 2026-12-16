@@ -4,7 +4,7 @@
 [metadata]
 groups = ["default", "dev", "docs", "local", "test"]
 strategy = ["inherit_metadata"]
-lock_version = "4.6.0"
+lock_version = "4.5.0"
 content_hash = "sha256:42bb8e326a559c022bc8a051599a5850988e6ba5f366d03c2d2219a4fa7dd2ed"
 
 [[metadata.targets]]
@@ -105,22 +105,6 @@ files = [
 ]
 
 [[package]]
-name = "arrow"
-version = "1.4.0"
-requires_python = ">=3.8"
-summary = "Better dates & times for Python"
-groups = ["local"]
-dependencies = [
-    "backports-zoneinfo==0.2.1; python_version < \"3.9\"",
-    "python-dateutil>=2.7.0",
-    "tzdata; python_version >= \"3.9\"",
-]
-files = [
-    {file = "arrow-1.4.0-py3-none-any.whl", hash = "sha256:749f0769958ebdc79c173ff0b0670d59051a535fa26e8eba02953dc19eb43205"},
-    {file = "arrow-1.4.0.tar.gz", hash = "sha256:ed0cc050e98001b8779e84d461b0098c4ac597e88704a655582b21d116e526d7"},
-]
-
-[[package]]
 name = "asttokens"
 version = "3.0.2"
 requires_python = ">=3.8"
@@ -147,7 +131,7 @@ name = "attrs"
 version = "26.1.0"
 requires_python = ">=3.9"
 summary = "Classes Without Boilerplate"
-groups = ["docs", "local"]
+groups = ["default", "docs", "local"]
 files = [
     {file = "attrs-26.1.0-py3-none-any.whl", hash = "sha256:c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309"},
     {file = "attrs-26.1.0.tar.gz", hash = "sha256:d03ceb89cb322a8fd706d4fb91940737b6642aa36998fe130a9bc96c985eff32"},
@@ -229,7 +213,7 @@ name = "blinker"
 version = "1.9.0"
 requires_python = ">=3.9"
 summary = "Fast, simple object-to-object and broadcast signaling"
-groups = ["local"]
+groups = ["default", "local"]
 files = [
     {file = "blinker-1.9.0-py3-none-any.whl", hash = "sha256:ba0efaa9080b619ff2f3459d1d500c57bddea4a6b424b60a91141db6fd2f08bc"},
     {file = "blinker-1.9.0.tar.gz", hash = "sha256:b4ce2265a7abece45e7cc896e98dbebe6cead56bcf805a3d23136d145f5445bf"},
@@ -240,7 +224,7 @@ name = "cachelib"
 version = "0.10.2"
 requires_python = ">=3.7"
 summary = "A collection of cache libraries in the same API interface."
-groups = ["local"]
+groups = ["default", "local"]
 files = [
     {file = "cachelib-0.10.2-py3-none-any.whl", hash = "sha256:42d49f2fad9310dd946d7be73d46776bcd4d5fde4f49ad210cfdd447fbdfc346"},
     {file = "cachelib-0.10.2.tar.gz", hash = "sha256:593faeee62a7c037d50fc835617a01b887503f972fb52b188ae7e50e9cb69740"},
@@ -467,7 +451,7 @@ name = "click"
 version = "8.5.1"
 requires_python = ">=3.10"
 summary = "Composable command line interface toolkit"
-groups = ["docs", "local"]
+groups = ["default", "docs", "local"]
 files = [
     {file = "click-8.5.1-py3-none-any.whl", hash = "sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37"},
     {file = "click-8.5.1.tar.gz", hash = "sha256:9bbfada76703fd1d784b83eea012e3e8c6a001a876543ef104fa56aaaeb072b4"},
@@ -1043,7 +1027,7 @@ requires_python = ">=3.11,<3.15"
 editable = true
 path = "./packages/node-ui"
 summary = "Fed-BioMed Node GUI launcher and frontend"
-groups = ["local"]
+groups = ["default", "local"]
 dependencies = [
     "fedbiomed-node-api==6.5.1",
 ]
@@ -1055,7 +1039,7 @@ requires_python = ">=3.11,<3.15"
 editable = true
 path = "./packages/node-api"
 summary = "Fed-BioMed Node HTTP API"
-groups = ["local"]
+groups = ["default", "local"]
 dependencies = [
     "Flask-JWT-Extended<4.5.0,>=4.4.4",
     "cachelib<0.11.0,>=0.10.2",
@@ -1076,12 +1060,12 @@ summary = "Collaborative learning for healthcare"
 groups = ["local"]
 dependencies = [
     "-e file:///${PROJECT_ROOT}/packages/fedbiomed#egg=fedbiomed",
-    "ipython; extra == \"researcher\"",
-    "jupyter; extra == \"researcher\"",
-    "matplotlib>=3.8.0; extra == \"researcher\"",
-    "pathvalidate~=3.0.0; extra == \"researcher\"",
-    "setuptools<81; extra == \"researcher\"",
-    "tensorboard~=2.18.0; extra == \"researcher\"",
+    "ipython",
+    "jupyter",
+    "matplotlib>=3.8.0",
+    "pathvalidate~=3.0.0",
+    "setuptools<81",
+    "tensorboard~=2.18.0",
 ]
 
 [[package]]
@@ -1114,7 +1098,7 @@ name = "flask"
 version = "2.3.3"
 requires_python = ">=3.8"
 summary = "A simple framework for building complex web applications."
-groups = ["local"]
+groups = ["default", "local"]
 dependencies = [
     "Jinja2>=3.1.2",
     "Werkzeug>=2.3.7",
@@ -1133,7 +1117,7 @@ name = "flask-jwt-extended"
 version = "4.4.4"
 requires_python = ">=3.7,<4"
 summary = "Extended JWT integration with Flask"
-groups = ["local"]
+groups = ["default", "local"]
 dependencies = [
     "Flask<3.0,>=2.0",
     "PyJWT<3.0,>=2.0",
@@ -1199,20 +1183,6 @@ files = [
     {file = "fonttools-4.69.1-cp314-cp314t-win_arm64.whl", hash = "sha256:1cc82d3dc7bbd22f5413f5f106d9bfce90e77d9eca0ae5a73d8f5bdb91476efd"},
     {file = "fonttools-4.69.1-py3-none-any.whl", hash = "sha256:20e9dfac71694d9eeae48bb53c877bdf43b914794d69a769940728a1929cc835"},
     {file = "fonttools-4.69.1.tar.gz", hash = "sha256:d09a2ea8ed4c71ac52e789ba9313da3e26cee3f812400d7e8a8b3a38d0f98dfe"},
-]
-
-[[package]]
-name = "fqdn"
-version = "1.6.0"
-requires_python = "!=3.0.*,!=3.1.*,!=3.2.*,!=3.3.*,!=3.4.*,<4,>=2.7"
-summary = "Validates fully-qualified domain names against RFC 1123, so that they are acceptable to modern browsers"
-groups = ["local"]
-dependencies = [
-    "cached-property>=1.3.0; python_version < \"3.8\"",
-]
-files = [
-    {file = "fqdn-1.6.0-py3-none-any.whl", hash = "sha256:6c793c312ccfa29981e1135b3ef5e1277ebe639731a6b0f7350d90e96e63f0b4"},
-    {file = "fqdn-1.6.0.tar.gz", hash = "sha256:e39bf62e2a9481aa2cb780554fdfd944dd8ee5f230eb831684d539cbafed8de2"},
 ]
 
 [[package]]
@@ -1418,7 +1388,7 @@ name = "gunicorn"
 version = "23.0.0"
 requires_python = ">=3.7"
 summary = "WSGI HTTP Server for UNIX"
-groups = ["local"]
+groups = ["default", "local"]
 dependencies = [
     "importlib-metadata; python_version < \"3.8\"",
     "packaging",
@@ -1621,20 +1591,6 @@ files = [
 ]
 
 [[package]]
-name = "isoduration"
-version = "20.11.0"
-requires_python = ">=3.7"
-summary = "Operations with ISO 8601 durations"
-groups = ["local"]
-dependencies = [
-    "arrow>=0.15.0",
-]
-files = [
-    {file = "isoduration-20.11.0-py3-none-any.whl", hash = "sha256:b2904c2a4228c3d44f409c8ae8e2370eb21a26f7ac2ec5446df141dde3452042"},
-    {file = "isoduration-20.11.0.tar.gz", hash = "sha256:ac2f9015137935279eac671f94f89eb00584f940f5dc49462a0c4ee692ba1bd9"},
-]
-
-[[package]]
 name = "itk"
 version = "5.4.8"
 requires_python = ">=3.8"
@@ -1771,7 +1727,7 @@ name = "itsdangerous"
 version = "2.2.0"
 requires_python = ">=3.8"
 summary = "Safely pass data to untrusted environments and back."
-groups = ["local"]
+groups = ["default", "local"]
 files = [
     {file = "itsdangerous-2.2.0-py3-none-any.whl", hash = "sha256:c6242fc49e35958c8b15141343aa660db5fc54d4f13a1db01a3f5891b98700ef"},
     {file = "itsdangerous-2.2.0.tar.gz", hash = "sha256:e0050c0b7da1eea53ffaf149c0cfbb5c6e2e2b69c4bef22c81fa6eb73e5f6173"},
@@ -1840,22 +1796,11 @@ files = [
 ]
 
 [[package]]
-name = "jsonpointer"
-version = "3.12"
-requires_python = ">=3.10"
-summary = "Identify specific nodes in a JSON document (RFC 6901) "
-groups = ["local"]
-files = [
-    {file = "jsonpointer-3.12-py3-none-any.whl", hash = "sha256:89f391335ee2719ae72149e1bf30a4d4c7c5d92f15a3f53faa8d20cc7c6c7f19"},
-    {file = "jsonpointer-3.12.tar.gz", hash = "sha256:7a3dcc11b64053eaa9c549e85e413f8d40a075215f793a331bed9182a14251ae"},
-]
-
-[[package]]
 name = "jsonschema"
 version = "4.18.6"
 requires_python = ">=3.8"
 summary = "An implementation of JSON Schema validation for Python"
-groups = ["docs", "local"]
+groups = ["default", "docs", "local"]
 dependencies = [
     "attrs>=22.2.0",
     "importlib-resources>=1.4.0; python_version < \"3.9\"",
@@ -1874,7 +1819,7 @@ name = "jsonschema-specifications"
 version = "2025.9.1"
 requires_python = ">=3.9"
 summary = "The JSON Schema meta-schemas and vocabularies, exposed as a Registry"
-groups = ["docs", "local"]
+groups = ["default", "docs", "local"]
 dependencies = [
     "referencing>=0.31.0",
 ]
@@ -3737,7 +3682,7 @@ name = "pyjwt"
 version = "2.15.1"
 requires_python = ">=3.9"
 summary = "JSON Web Token implementation in Python"
-groups = ["local"]
+groups = ["default", "local"]
 dependencies = [
     "typing-extensions>=4.0; python_version < \"3.11\"",
 ]
@@ -4055,7 +4000,7 @@ name = "referencing"
 version = "0.37.0"
 requires_python = ">=3.10"
 summary = "JSON Referencing + Python"
-groups = ["docs", "local"]
+groups = ["default", "docs", "local"]
 dependencies = [
     "attrs>=22.2.0",
     "rpds-py>=0.7.0",
@@ -4113,7 +4058,7 @@ name = "rpds-py"
 version = "2026.9.1"
 requires_python = ">=3.11"
 summary = "Python bindings to Rust's persistent data structures (rpds)"
-groups = ["docs", "local"]
+groups = ["default", "docs", "local"]
 files = [
     {file = "rpds_py-2026.9.1-cp311-cp311-macosx_10_12_x86_64.whl", hash = "sha256:2711d29b653b3bce48a63d18b9c6b53274669e6d6c4094dddeb4d9a0e45128b2"},
     {file = "rpds_py-2026.9.1-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:3231c4c0e521dafa5be0c9f114ee2c2ad46650836f2d72caa86801950c3e7044"},
@@ -4557,20 +4502,6 @@ files = [
 ]
 
 [[package]]
-name = "tinycss2"
-version = "1.5.1"
-requires_python = ">=3.10"
-summary = "A tiny CSS parser"
-groups = ["docs", "local"]
-dependencies = [
-    "webencodings>=0.4",
-]
-files = [
-    {file = "tinycss2-1.5.1-py3-none-any.whl", hash = "sha256:3415ba0f5839c062696996998176c4a3751d18b7edaaeeb658c9ce21ec150661"},
-    {file = "tinycss2-1.5.1.tar.gz", hash = "sha256:d339d2b616ba90ccce58da8495a78f46e55d4d25f9fd71dfd526f07e7d53f957"},
-]
-
-[[package]]
 name = "tinydb"
 version = "4.7.1"
 requires_python = ">=3.7,<4.0"
@@ -4816,17 +4747,6 @@ files = [
 ]
 
 [[package]]
-name = "uri-template"
-version = "1.3.0"
-requires_python = ">=3.7"
-summary = "RFC 6570 URI Template Processor"
-groups = ["local"]
-files = [
-    {file = "uri-template-1.3.0.tar.gz", hash = "sha256:0e00f8eb65e18c7de20d595a14336e9f337ead580c70934141624b6d1ffdacc7"},
-    {file = "uri_template-1.3.0-py3-none-any.whl", hash = "sha256:a44a133ea12d44a0c0f06d7d42a52d71282e77e2f937d8abd5655b8d56fc1363"},
-]
-
-[[package]]
 name = "urllib3"
 version = "2.8.0"
 requires_python = ">=3.10"
@@ -4949,17 +4869,6 @@ files = [
 ]
 
 [[package]]
-name = "webcolors"
-version = "25.10.0"
-requires_python = ">=3.10"
-summary = "A library for working with the color formats defined by HTML and CSS."
-groups = ["local"]
-files = [
-    {file = "webcolors-25.10.0-py3-none-any.whl", hash = "sha256:032c727334856fc0b968f63daa252a1ac93d33db2f5267756623c210e57a4f1d"},
-    {file = "webcolors-25.10.0.tar.gz", hash = "sha256:62abae86504f66d0f6364c2a8520de4a0c47b80c03fc3a5f1815fedbef7c19bf"},
-]
-
-[[package]]
 name = "webencodings"
 version = "0.6.1"
 requires_python = ">=3.10"
@@ -4986,7 +4895,7 @@ name = "werkzeug"
 version = "3.1.9"
 requires_python = ">=3.9"
 summary = "The comprehensive WSGI web application library."
-groups = ["local"]
+groups = ["default", "local"]
 dependencies = [
     "markupsafe>=2.1.1",
 ]

@@ -1,9 +1,9 @@
 ---
 name: Fed-BioMed Tests (Reusable)
 description: |
-  Shared implementation of the documentation, unit, MNIST and end-to-end jobs.
-  Callers choose the matrix and which suites run; the manual form exposes the
-  same inputs.
+  Shared implementation of the documentation, unit, functional, MNIST and
+  end-to-end jobs. Callers choose the matrix and which suites run; the manual
+  form exposes the same inputs.
 
 on:
   workflow_call:
@@ -25,6 +25,11 @@ on:
         type: boolean
       run-unit:
         description: Run the unit-test matrix
+        required: false
+        default: false
+        type: boolean
+      run-functional:
+        description: Run the node functional-test matrix
         required: false
         default: false
         type: boolean
@@ -62,6 +67,11 @@ on:
         type: boolean
       run-unit:
         description: Run the unit-test matrix
+        required: false
+        default: false
+        type: boolean
+      run-functional:
+        description: Run the node functional-test matrix
         required: false
         default: false
         type: boolean
@@ -181,6 +191,70 @@ jobs:
             .tox/**/*.log
             tests/**/*.log
             tests/coverage.xml
+            dependency-freeze.txt
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 14
+
+  functional-test:
+    name: Functional (${{ matrix.os }}, ${{ matrix.python-version }})
+    if: ${{ inputs.run-functional }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash -l {0}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.os-list || '["ubuntu-latest","macos-latest"]') }}
+        python-version: ${{ fromJSON(inputs.python-versions || '["3.11","3.14"]') }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Fed-BioMed test environment
+        uses: ./.github/actions/setup-fbm-env
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Verify tox configuration
+        run: tox --showconfig -e py${{ matrix.python-version }}-functional
+
+      - name: Run functional tests
+        run: tox -r -e py${{ matrix.python-version }}-functional
+
+      - name: Record functional-test dependencies
+        if: failure()
+        run: |
+          env_name=py${{ matrix.python-version }}-functional
+          if tox exec -e "$env_name" -- python -m pip freeze --all > freeze.txt; then
+            echo "# resolved inside tox environment $env_name" > dependency-freeze.txt
+          else
+            echo "# tox environment $env_name unavailable; runner interpreter instead" > dependency-freeze.txt
+            python -m pip freeze --all > freeze.txt
+          fi
+          cat freeze.txt >> dependency-freeze.txt
+          rm -f freeze.txt
+
+      - name: Upload coverage to Codecov
+        if: ${{ matrix.os != 'macos-m1' }}
+        uses: codecov/codecov-action@v6
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: tests/coverage-functional.xml
+          flags: functional-${{ matrix.os }}-py${{ matrix.python-version }}
+          fail_ci_if_error: false
+
+      - name: Upload functional-test diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: functional-${{ matrix.os }}-py${{ matrix.python-version }}
+          path: |
+            .tox/*-junit.xml
+            .tox/**/*.log
+            tests/coverage-functional.xml
             dependency-freeze.txt
           include-hidden-files: true
           if-no-files-found: ignore

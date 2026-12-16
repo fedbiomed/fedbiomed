@@ -36,10 +36,10 @@ python -m pytest packages/fedbiomed/tests/functional -k secagg
 
 From `packages/fedbiomed`, use the same commands with paths starting at `tests/`.
 
-### With the unit tests
+### Markers and tox
 
 Every test under this folder carries the `functional` marker, added automatically by
-`conftest.py`. The normal unit run includes them, so CI runs them with no extra step.
+`conftest.py`.
 
 ```sh
 # Everything, functional tests included
@@ -52,11 +52,24 @@ python -m pytest packages/fedbiomed/tests -m functional
 python -m pytest packages/fedbiomed/tests -m "not functional"
 ```
 
-With tox, `tox -e py3.11-unit` runs them with the rest. To run only them:
+The tox unit environment excludes them (`tox -e py3.11-unit` passes
+`-m "not functional"`). They have their own environment, one per Python version:
 
 ```sh
-tox -e py3.11-unit -- packages/fedbiomed/tests/functional
+tox -e py3.11-functional
+tox -e py3.11-functional -- packages/fedbiomed/tests/functional/node/test_secagg.py
 ```
+
+It writes `tests/coverage-functional.xml` and `.tox/py3.11-functional-junit.xml`.
+
+### In CI
+
+The `Functional (<os>, <python>)` job of `.github/workflows/fbm-generic-test.yml`
+runs `tox -e py<version>-functional`. The build test workflow turns it on with
+`run-functional: true`, on every pull request to `develop` or `master` and in the
+weekday schedule, on the same matrix as the unit tests. Coverage goes to Codecov under
+the `functional-<os>-py<version>` flag. The job can also be started by hand from the
+reusable workflow's manual form.
 
 ## When a test fails
 
