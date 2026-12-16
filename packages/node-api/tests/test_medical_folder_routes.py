@@ -1,32 +1,59 @@
+# This file is originally part of Fed-BioMed
+# SPDX-License-Identifier: Apache-2.0
+
+"""Medical folder integration tests using synthetic NIfTI files and SQLite."""
+
+import nibabel as nib
+import numpy as np
 import pytest
+from fedbiomed.common.constants import DatasetTypes
+from fedbiomed.common.dataloadingplan import DataLoadingPlan, MapperBlock
 from fedbiomed.common.dataset_controller import MedicalFolderLoadingBlockTypes
-from fedbiomed.common.exceptions import FedbiomedError
-from fedbiomed_node_api.middlewares import medical_folder_dataset
 
 PREFIX = "/api/datasets/medical-folder-dataset"
+MAPPING = MedicalFolderLoadingBlockTypes.MODALITIES_TO_FOLDERS
 
 
 @pytest.fixture
-def controller(mocker):
-    return mocker.patch.object(
-        medical_folder_dataset, "MedicalFolderController", autospec=True
-    )
+def app(node_app_factory):
+    return node_app_factory()
 
 
-def test_valid_root_delegates_to_core(client, user_headers, data_dir, controller):
-    controller.return_value.modalities = ["T1", "T2"]
+@pytest.fixture
+def subjects(data_dir):
+    root = data_dir / "subjects"
+    image = nib.Nifti1Image(np.zeros((2, 2, 2), dtype=np.float32), np.eye(4))
+    for subject in ("subject1", "subject2"):
+        for modality in ("T1", "T2"):
+            folder = root / subject / modality
+            folder.mkdir(parents=True)
+            nib.save(image, folder / "sample.nii")
+    return root
+
+
+@pytest.fixture
+def plan(dataset_manager):
+    dlp = DataLoadingPlan()
+    dlp.desc = "Test plan"
+    dlp.target_dataset_type = DatasetTypes.MEDICAL_FOLDER
+    dlp[MAPPING] = MapperBlock()
+    dlp[MAPPING].map = {"T1": ["T1"], "T2": ["T2"]}
+    dataset_manager.save_data_loading_plan(dlp)
+    return dlp
+
+
+def test_valid_root_delegates_to_core(client, user_headers, subjects):
     response = client.post(
         PREFIX + "/validate-root",
-        json={"medical_folder_root": ["subjects"]},
+        json={"medical_folder_root": [subjects.name]},
         headers=user_headers,
     )
     assert response.status_code == 200
-    assert response.json["result"] == {"valid": True, "modalities": ["T1", "T2"]}
-    controller.assert_called_once_with(root=str(data_dir / "subjects"))
+    assert response.json["result"]["valid"] is True
+    assert sorted(response.json["result"]["modalities"]) == ["T1", "T2"]
 
 
-def test_invalid_root_returns_validation_error(client, user_headers, controller):
-    controller.side_effect = FedbiomedError("invalid root")
+def test_invalid_root_returns_validation_error(client, user_headers):
     response = client.post(
         PREFIX + "/validate-root",
         json={"medical_folder_root": ["missing"]},
@@ -37,14 +64,10 @@ def test_invalid_root_returns_validation_error(client, user_headers, controller)
 
 
 def test_add_medical_dataset_delegates_to_core(
-    client, user_headers, dataset_manager, data_dir, controller
+    client, user_headers, dataset_manager, subjects
 ):
-    controller.return_value.modalities = ["T1"]
-    dataset_manager.search_conflicting_tags.return_value = []
-    dataset_manager.add_database.return_value = "dataset_test"
-    dataset_manager.get_dataset.return_value = {"dataset_id": "dataset_test"}
     body = {
-        "medical_folder_root": ["subjects"],
+        "medical_folder_root": [subjects.name],
         "name": "Medical sample",
         "tags": ["medical"],
         "desc": "Synthetic dataset",
@@ -52,20 +75,18 @@ def test_add_medical_dataset_delegates_to_core(
     }
     response = client.post(PREFIX + "/add", json=body, headers=user_headers)
     assert response.status_code == 200, response.json
-    dataset_manager.add_database.assert_called_once_with(
-        name=body["name"],
-        data_type="medical-folder",
-        tags=body["tags"],
-        description=body["desc"],
-        path=str(data_dir / "subjects"),
-        dataset_parameters={},
-        data_loading_plan=None,
-    )
-    assert response.json["result"]["dataset_id"] == "dataset_test"
+    result = response.json["result"]
+    saved = dataset_manager.get_dataset(result["dataset_id"])
+    assert saved["data_type"] == "medical-folder"
+    assert saved["shape"] == {"T1": [2, 2, 2], "T2": [2, 2, 2]}
+    assert saved["path"] == str(subjects)
+    assert saved["tags"] == result["tags"] == body["tags"]
+    assert saved["name"] == body["name"]
+    assert saved["description"] == body["desc"]
+    assert "dlp_id" not in saved
 
 
-def test_invalid_reference_csv(client, user_headers, controller):
-    controller.read_demographics.side_effect = FedbiomedError("invalid reference")
+def test_invalid_reference_csv(client, user_headers):
     response = client.post(
         PREFIX + "/validate-reference-column",
         json={
@@ -76,60 +97,110 @@ def test_invalid_reference_csv(client, user_headers, controller):
         headers=user_headers,
     )
     assert response.status_code == 400
+    assert response.json["message"] == "Reference demographics should be CSV or TSV"
 
 
-def test_list_dlps(client, user_headers, dataset_manager):
-    dataset_manager.list_dlps.return_value = [
-        {"dlp_name": "Test plan", "dlp_id": "dlp_test"}
-    ]
-    result = client.post("/api/datasets/list-dlps", json={}, headers=user_headers)
+@pytest.mark.parametrize("subject,valid", [("subject1", True), ("other", False)])
+def test_reference_column_matches_subject_folders(
+    client, user_headers, subjects, data_dir, subject, valid
+):
+    reference = data_dir / "reference.csv"
+    reference.write_text(f"subject,group\n{subject},A\n")
+    response = client.post(
+        PREFIX + "/validate-reference-column",
+        json={
+            "medical_folder_root": [subjects.name],
+            "reference_csv_path": [reference.name],
+            "index_col": 0,
+        },
+        headers=user_headers,
+    )
+
+    assert response.status_code == 200
+    result = response.json["result"]
+    assert result["valid"] is valid
+    if valid:
+        assert result["subjects"] == {
+            "intersection": ["subject1"],
+            "missing_folders": [],
+            "missing_entries": ["subject2"],
+        }
+    else:
+        assert "does not correspond" in result["message"]
+
+
+def test_list_dlps(client, user_headers, plan):
+    result = client.post(
+        "/api/datasets/list-dlps",
+        json={"target_dataset_type": "medical-folder"},
+        headers=user_headers,
+    )
     assert result.status_code == 200
     assert result.json["result"] == {
         "index": [0],
         "columns": ["name", "id"],
-        "data": [["Test plan", "dlp_test"]],
+        "data": [["Test plan", plan.dlp_id]],
     }
 
 
-@pytest.mark.parametrize("found,status", [(True, 200), (False, 400)])
-def test_read_dlp(client, user_headers, dataset_manager, found, status):
-    kind = MedicalFolderLoadingBlockTypes.MODALITIES_TO_FOLDERS.value
-    dataset_manager.get_dlp_by_id.return_value = (
-        {"loading_blocks": {kind: "block_test"}},
-        [{"dlb_id": "block_test", "map": {"T1": "t1"}}] if found else [],
+def test_read_dlp(client, user_headers, plan):
+    response = client.post(
+        "/api/datasets/read-dlp", json={"dlp_id": plan.dlp_id}, headers=user_headers
+    )
+    assert response.status_code == 200
+    assert response.json["result"] == {"map": plan[MAPPING].map}
+
+
+def test_read_dlp_rejects_missing_block(
+    client, user_headers, dataset_manager, plan, mocker
+):
+    # A normal save always writes the associated block. Simulate an incomplete record.
+    metadata, _ = plan.serialize()
+    read = mocker.patch.object(
+        dataset_manager, "get_dlp_by_id", autospec=True, return_value=(metadata, [])
     )
     response = client.post(
-        "/api/datasets/read-dlp", json={"dlp_id": "dlp_test"}, headers=user_headers
+        "/api/datasets/read-dlp", json={"dlp_id": plan.dlp_id}, headers=user_headers
+    )
+    assert response.status_code == 400
+    assert "database coherence error" in response.json["message"]
+    read.assert_called_once_with(plan.dlp_id)
+
+
+@pytest.mark.parametrize("in_use,status", [(False, 200), (True, 400)])
+def test_delete_dlp(
+    client, user_headers, dataset_manager, plan, subjects, in_use, status
+):
+    if in_use:
+        dataset_manager.add_database(
+            name="Medical sample",
+            data_type="medical-folder",
+            tags=["medical"],
+            description="Synthetic dataset",
+            path=str(subjects),
+            data_loading_plan=plan,
+        )
+    response = client.post(
+        PREFIX + "/delete-dlp", json={"dlp_id": plan.dlp_id}, headers=user_headers
     )
     assert response.status_code == status
-    if found:
-        assert response.json["result"] == {"map": {"T1": "t1"}}
+    metadata, blocks = dataset_manager.get_dlp_by_id(plan.dlp_id)
+    if in_use:
+        assert "used by datasets: Medical sample" in response.json["message"]
+        assert metadata["dlp_id"] == plan.dlp_id
+        assert blocks
     else:
-        assert "database coherence error" in response.json["message"]
-
-
-@pytest.mark.parametrize("status", [200, 400])
-def test_delete_dlp(client, user_headers, dataset_manager, status):
-    if status == 400:
-        dataset_manager.remove_dlp_by_id.side_effect = FedbiomedError("test failure")
-    response = client.post(
-        PREFIX + "/delete-dlp", json={"dlp_id": "dlp_test"}, headers=user_headers
-    )
-    assert response.status_code == status
-    if status == 200:
         assert response.json["result"] is True
-        dataset_manager.remove_dlp_by_id.assert_called_once_with("dlp_test")
-    else:
-        assert "test failure" in response.json["message"]
+        assert (metadata, blocks) == (None, [])
 
 
-def test_validate_all_modalities_delegates(client, user_headers, data_dir, controller):
-    controller.return_value.subjects = ["subject1"]
+def test_validate_all_modalities_delegates(client, user_headers, subjects):
+    (subjects / "subject2" / "T2" / "sample.nii").unlink()
     response = client.post(
         PREFIX + "/validate-all-modalities",
         json={
-            "medical_folder_root": ["subjects"],
-            "modalities": ["T1"],
+            "medical_folder_root": [subjects.name],
+            "modalities": ["T1", "T2"],
             "reference_csv_path": None,
             "index_col": None,
             "dlp_id": None,
@@ -138,9 +209,3 @@ def test_validate_all_modalities_delegates(client, user_headers, data_dir, contr
     )
     assert response.status_code == 200, response.json
     assert response.json["result"] == {"valid": True, "subjects": ["subject1"]}
-    controller.assert_called_once_with(
-        root=str(data_dir / "subjects"),
-        tabular_file=None,
-        index_col=None,
-        validate=True,
-    )

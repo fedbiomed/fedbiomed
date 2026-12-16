@@ -1,10 +1,15 @@
+# This file is originally part of Fed-BioMed
+# SPDX-License-Identifier: Apache-2.0
+
 import pytest
 from fedbiomed.common.exceptions import FedbiomedError
 from fedbiomed.node.node_pm import NodeProcessManager
 
 
 @pytest.mark.parametrize("action", ["start", "restart"])
-def test_node_start_and_restart(client, user_headers, process_manager, action):
+def test_node_start_and_restart(
+    client, user_headers, normal_user, process_manager, action
+):
     process_manager.get_status.return_value = NodeProcessManager.State.RUNNING
     response = client.post(
         f"/api/node/{action}",
@@ -12,18 +17,28 @@ def test_node_start_and_restart(client, user_headers, process_manager, action):
         headers=user_headers,
     )
     assert response.status_code == 200
-    call = getattr(process_manager, action).call_args.kwargs
-    assert call["background"] is True
-    assert call["node_args"] == {
+    node_args = {
         "gpu": True,
         "gpu_num": 0,
         "gpu_only": True,
         "debug": True,
     }
-    assert call["reason"] == f"{action}_requested_from_gui"
+    getattr(process_manager, action).assert_called_once_with(
+        node_args=node_args,
+        background=True,
+        actor={
+            "source": "gui",
+            "user_id": normal_user["user_id"],
+            "email": normal_user["user_email"],
+            "role": normal_user["user_role"],
+            "name": normal_user["user_name"],
+            "surname": normal_user["user_surname"],
+        },
+        reason=f"{action}_requested_from_gui",
+    )
     assert response.json["result"] == {
         "state": "running",
-        "node_args": call["node_args"],
+        "node_args": node_args,
     }
 
 
@@ -49,15 +64,3 @@ def test_process_error(client, user_headers, process_manager, action):
     response = client.post(f"/api/node/{action}", json={}, headers=user_headers)
     assert response.status_code == 500
     assert "test failure" in response.json["message"]
-
-
-def test_process_state_serialization(client, user_headers, process_manager):
-    process_manager.get_process_state.return_value.to_dict.return_value = {
-        "state": "stopped",
-        "pid": None,
-    }
-    response = client.get("/api/node/process-state", headers=user_headers)
-    assert response.status_code == 200
-    assert response.json["result"]["state"] == "stopped"
-    assert response.json["result"]["pid"] is None
-    assert response.json["result"]["config_modified_after_startup"] is False

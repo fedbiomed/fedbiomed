@@ -1,3 +1,6 @@
+# This file is originally part of Fed-BioMed
+# SPDX-License-Identifier: Apache-2.0
+
 import os
 from argparse import Namespace
 
@@ -25,7 +28,7 @@ def args(tmp_path):
 def test_cli_default_data_tls_and_gunicorn(args, mocker):
     args.key_file = "key.pem"
     args.cert_file = "cert.pem"
-    popen = mocker.patch("fedbiomed_node_api.cli.subprocess.Popen")
+    popen = mocker.patch("fedbiomed_node_api.cli.subprocess.Popen", autospec=True)
     start_server(args)
     command = popen.call_args.args[0]
     env = popen.call_args.kwargs["env"]
@@ -40,7 +43,7 @@ def test_cli_default_data_tls_and_gunicorn(args, mocker):
 
 def test_invalid_data_path_does_not_launch(args, mocker):
     args.data_folder = os.path.join(args.path, "missing")
-    popen = mocker.patch("fedbiomed_node_api.cli.subprocess.Popen")
+    popen = mocker.patch("fedbiomed_node_api.cli.subprocess.Popen", autospec=True)
     with pytest.raises(FedbiomedError, match="not a folder"):
         start_server(args)
     popen.assert_not_called()
@@ -48,7 +51,9 @@ def test_invalid_data_path_does_not_launch(args, mocker):
 
 def test_subprocess_failure_is_wrapped(args, mocker):
     mocker.patch(
-        "fedbiomed_node_api.cli.subprocess.Popen", side_effect=OSError("test failure")
+        "fedbiomed_node_api.cli.subprocess.Popen",
+        autospec=True,
+        side_effect=OSError("test failure"),
     )
     with pytest.raises(FedbiomedError, match="Could not start the Node server"):
         start_server(args)
@@ -57,7 +62,7 @@ def test_subprocess_failure_is_wrapped(args, mocker):
 def test_start_server_supports_flask_debug(args, mocker):
     args.development = True
     args.debug = True
-    popen = mocker.patch("fedbiomed_node_api.cli.subprocess.Popen")
+    popen = mocker.patch("fedbiomed_node_api.cli.subprocess.Popen", autospec=True)
 
     start_server(args)
 
@@ -67,7 +72,7 @@ def test_start_server_supports_flask_debug(args, mocker):
 
 
 def test_standalone_command_parses_start_options(mocker):
-    start = mocker.patch("fedbiomed_node_api.cli.start_server")
+    start = mocker.patch("fedbiomed_node_api.cli.start_server", autospec=True)
     mocker.patch("sys.argv", ["fedbiomed-node-api", "start", "--port", "9000"])
 
     main()

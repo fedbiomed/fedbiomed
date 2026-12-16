@@ -184,10 +184,9 @@ class TestSklearnTrainingPlanBasicInheritance(unittest.TestCase):
     def test_sklearntrainingplanbasicinheritance_04_import_model(self):
         training_plan = SKLearnTrainingPlan()
 
-        # first test import_model when model hasnot been created
-        temp = tempfile.mkdtemp()  # creating file to load model from
-        with self.assertRaises(FedbiomedTrainingPlanError):
-            training_plan.import_model(temp)
+        # An uninitialized model is rejected before the file is opened.
+        with self.assertRaisesRegex(FedbiomedTrainingPlanError, "not initialized"):
+            training_plan.import_model("filename")
 
         # then test when model has been created (eg through Experiment)
         training_plan._model = SGDClassifierSKLearnModel(SGDClassifier())

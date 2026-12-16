@@ -7,7 +7,7 @@ Build from the repository root with `pdm build -p packages/node-api`, or use `pd
 
 No frontend assets or Yarn are required for this package's build. For local
 editable installation and PDM group selection, see the
-[development guide](../docs/developer/development-environment.md#using-pdm).
+[development guide](../../docs/developer/development-environment.md#using-pdm).
 
 Run the API without frontend assets against an existing node:
 
@@ -24,15 +24,23 @@ HTTP routes remain compatible. The default configuration template that was previ
 
 ## Tests
 
-The project unit CI command collects the entire `packages/node-api/tests` tree.
-Run the suites individually from the repository root in the development environment.
+Run all Node API tests from the repository root in the development environment.
+The project's unit CI job collects the same directory.
 
 ```sh
-python -m pytest -c packages/fedbiomed/pyproject.toml packages/node-api/tests/test_*.py
-python -m pytest -c packages/fedbiomed/pyproject.toml packages/node-api/tests/integration
-python -m pytest -c packages/fedbiomed/pyproject.toml packages/node-api/tests/e2e
+python -m pytest packages/node-api/tests
 ```
 
-The route unit tests use the Flask test client with isolated dependencies.
-Integration tests exercise specific API and Core interactions. The API end-to-end
-tests run workflows through the Flask test client with real node persistence.
+Each route test makes one request through the Flask test client. Tests that
+use `node_app_factory` create a temporary node with real Core services and
+SQLite storage. These include the dataset, medical folder, repository,
+certificate and training plan route tests. Only `test_api_workflows.py`
+exercises sequences of HTTP requests.
+
+To run individual suites, select their files:
+
+```sh
+python -m pytest packages/node-api/tests/test_api_core_integration.py
+python -m pytest packages/node-api/tests/test_dataset_routes.py packages/node-api/tests/test_repository_routes.py
+python -m pytest packages/node-api/tests/test_api_workflows.py
+```

@@ -1,7 +1,51 @@
+# This file is originally part of Fed-BioMed
+# SPDX-License-Identifier: Apache-2.0
+
+"""Certificate route integration tests with a temporary node and SQLite registry."""
+
+from pathlib import Path
+
 import pytest
-from fedbiomed.common.exceptions import FedbiomedError
-from fedbiomed.node.node_pm import NodeProcessManager
-from fedbiomed_node_api.routes import certificates
+from fedbiomed.common.certificate_manager import (
+    CertificateManager,
+    generate_component_certificate,
+    validate_certificate_pair,
+)
+from fedbiomed.node.node_pm import NodeConnectionStateManager, NodeProcessManager
+from fedbiomed.transport.client import ClientStatus
+
+
+@pytest.fixture
+def app(node_app_factory):
+    return node_app_factory()
+
+
+@pytest.fixture
+def registry(app):
+    return CertificateManager(app.config["NODE_DB_PATH"], component_type="NODE")
+
+
+@pytest.fixture
+def researcher_certificate(tmp_path):
+    _, pem = generate_component_certificate(
+        component_type="RESEARCHER",
+        component_id="researcher_test",
+        folder=str(tmp_path),
+        name="researcher",
+        host="localhost",
+    )
+    return Path(pem).read_text()
+
+
+@pytest.fixture
+def running_node(process_manager, mocker):
+    """Report a running process without starting a node subprocess."""
+    mocker.patch.object(
+        process_manager,
+        "get_status",
+        autospec=True,
+        return_value=NodeProcessManager.State.RUNNING,
+    )
 
 
 @pytest.mark.parametrize(
@@ -9,73 +53,88 @@ from fedbiomed_node_api.routes import certificates
     [
         ("/api/certificates", {}),
         ("/api/certificates", {"certificate": "sample", "component_id": 42}),
+        ("/api/certificates/inspect", {}),
         ("/api/certificates/inspect", {"certificate": "not a certificate"}),
+        ("/api/certificates/replace", {"private_key": "invalid"}),
         ("/api/certificates/replace", {"certificate": "sample"}),
     ],
 )
 def test_certificate_invalid_input(client, admin_headers, endpoint, body):
-    assert client.post(endpoint, json=body, headers=admin_headers).status_code == 400
+    response = client.post(endpoint, json=body, headers=admin_headers)
+    assert response.status_code == 400
+    assert response.json["success"] is False
+    assert response.json["message"]
 
 
-def test_register_certificate_delegates(client, admin_headers, mocker, process_manager):
-    register = mocker.patch.object(
-        certificates, "_register", return_value="researcher_test"
-    )
-    process_manager.get_status.return_value = NodeProcessManager.State.RUNNING
+def test_register_certificate_delegates(
+    client, admin_headers, running_node, registry, researcher_certificate
+):
     response = client.post(
         "/api/certificates",
-        json={"certificate": "mock PEM", "component_id": "researcher_test"},
+        json={"certificate": researcher_certificate, "component_id": "researcher_test"},
         headers=admin_headers,
     )
     assert response.status_code == 200
-    register.assert_called_once_with("mock PEM", "researcher_test")
     assert response.json["result"] == {
         "component_id": "researcher_test",
         "requires_restart": True,
     }
+    assert registry.get("researcher_test")["certificate"] == researcher_certificate
 
 
-def test_register_certificate_manager_error(client, admin_headers, mocker):
-    mocker.patch.object(
-        certificates, "_register", side_effect=FedbiomedError("invalid certificate")
-    )
-    assert (
-        client.post(
-            "/api/certificates", json={"certificate": "mock PEM"}, headers=admin_headers
-        ).status_code
-        == 400
-    )
-
-
-@pytest.mark.parametrize("found,status", [(True, 200), (False, 404)])
-def test_delete_certificate_closes_manager(
-    client, admin_headers, mocker, found, status
+def test_register_certificate_rejects_mismatched_identity(
+    client, admin_headers, registry, researcher_certificate
 ):
-    manager = mocker.Mock()
-    manager.get.return_value = {"component_id": "researcher_test"} if found else None
-    mocker.patch.object(certificates, "_certificate_manager", return_value=manager)
-    result = client.delete("/api/certificates/researcher_test", headers=admin_headers)
-    assert result.status_code == status
-    manager.close.assert_called_once_with()
-    if found:
-        manager.delete.assert_called_once_with(component_id="researcher_test")
+    response = client.post(
+        "/api/certificates",
+        json={
+            "certificate": researcher_certificate,
+            "component_id": "researcher_other",
+        },
+        headers=admin_headers,
+    )
+    assert response.status_code == 400
+    assert "does not match the certificate identity" in response.json["message"]
+    assert registry.list() == []
+
+
+def test_register_certificate_manager_error(client, admin_headers, registry):
+    response = client.post(
+        "/api/certificates", json={"certificate": "invalid PEM"}, headers=admin_headers
+    )
+    assert response.status_code == 400
+    assert "not a PEM encoded certificate" in response.json["message"]
+    assert registry.list() == []
+
+
+@pytest.mark.parametrize("target,status", [("researcher_test", 200), ("missing", 404)])
+def test_delete_certificate(
+    client, admin_headers, registry, researcher_certificate, target, status
+):
+    registry.register(researcher_certificate)
+
+    response = client.delete(f"/api/certificates/{target}", headers=admin_headers)
+
+    assert response.status_code == status
+    if status == 200:
+        assert response.json["result"]["component_id"] == target
+        assert registry.get(target) is None
     else:
-        manager.delete.assert_not_called()
+        assert response.json["message"] == f"No certificate is registered for {target}"
+        assert registry.get("researcher_test")["certificate"] == researcher_certificate
 
 
-def test_export_only_public_certificate(client, admin_headers, mocker):
-    public = "public certificate"
-    mocker.patch.object(certificates, "read_file", return_value=public)
-    response = client.get("/api/certificates/export", headers=admin_headers)
-
-    assert response.status_code == 200
-    assert response.json["result"]["certificate"] == public
-    assert set(response.json["result"]) == {"component_id", "filename", "certificate"}
-    assert "PRIVATE KEY" not in response.get_data(as_text=True)
+@pytest.fixture
+def certificate_paths(app):
+    cfg = app.extensions["node_api_config"].node_config
+    return Path(cfg.getpath("certificate", "public_key")), Path(
+        cfg.getpath("certificate", "private_key")
+    )
 
 
-def test_invalid_pair_does_not_replace_files(client, admin_headers, mocker):
-    write = mocker.patch.object(certificates, "write_certificate_pair")
+def test_invalid_pair_does_not_replace_files(client, admin_headers, certificate_paths):
+    public, key = certificate_paths
+    original = public.read_text()
     response = client.post(
         "/api/certificates/replace",
         json={"certificate": "invalid", "private_key": "invalid"},
@@ -84,79 +143,105 @@ def test_invalid_pair_does_not_replace_files(client, admin_headers, mocker):
 
     assert response.status_code == 400
     assert response.json["success"] is False
-    write.assert_not_called()
+    assert public.read_text() == original
+    validate_certificate_pair(original, key.read_text())
 
 
 def test_replace_certificate_passes_pair_to_core(
-    client, admin_headers, mocker, process_manager
+    app, client, admin_headers, tmp_path, running_node, certificate_paths
 ):
-    validate = mocker.patch.object(certificates, "validate_certificate_pair")
-    write = mocker.patch.object(
-        certificates, "write_certificate_pair", return_value={"public": "backup"}
+    key, pem = generate_component_certificate(
+        component_type="NODE",
+        component_id=app.config["ID"],
+        folder=str(tmp_path),
+        name="replacement",
     )
-    mocker.patch.object(
-        certificates, "_own_certificate", return_value={"certificate": "new PEM"}
-    )
-    process_manager.get_status.return_value = NodeProcessManager.State.RUNNING
+    replacement = Path(pem).read_text()
     response = client.post(
         "/api/certificates/replace",
-        json={"certificate": "new PEM", "private_key": "new key"},
+        json={"certificate": replacement, "private_key": Path(key).read_text()},
         headers=admin_headers,
     )
     assert response.status_code == 200
-    assert validate.call_args.args[:2] == ("new PEM", "new key")
-    assert write.call_args.args[1:] == ("new PEM", "new key")
+    assert "PRIVATE KEY" not in response.get_data(as_text=True)
     assert response.json["result"]["requires_restart"] is True
-    assert "new key" not in response.get_data(as_text=True)
+    public, stored_key = certificate_paths
+    assert public.read_text() == replacement
+    validate_certificate_pair(replacement, stored_key.read_text(), app.config["ID"])
 
 
-def test_certificate_status(app, client, admin_headers, process_manager, mocker):
-    mocker.patch.object(certificates, "_registered_certificates", return_value=[])
-    mocker.patch.object(certificates, "certificate_diagnostics", return_value=[])
-    mocker.patch.object(certificates, "read_file", return_value="public certificate")
-    process_manager.get_status.return_value = NodeProcessManager.State.RUNNING
+def test_certificate_status(
+    app,
+    client,
+    admin_headers,
+    running_node,
+    certificate_paths,
+    registry,
+    researcher_certificate,
+):
+    registry.register(researcher_certificate)
     response = client.get("/api/certificates/status", headers=admin_headers)
     assert response.status_code == 200
     result = response.json["result"]
     assert result["node_id"] == app.config["ID"]
-    assert result["registered"] == []
+    [registered] = result["registered"]
+    assert registered["component_id"] == "researcher_test"
+    assert registered["certificate"] == researcher_certificate
     assert result["mtls_enabled"] is False
     assert result["node_state"] == "running"
-    assert result["certificate"]["certificate"] == "public certificate"
-    assert "PRIVATE KEY" not in response.get_data(as_text=True)
+    assert result["certificate"]["certificate"] == certificate_paths[0].read_text()
 
 
-def test_generate_certificate_delegates_to_core(client, admin_headers, mocker):
-    mocker.patch.object(
-        certificates,
-        "generate_component_certificate",
-        return_value=("key.pem", "cert.pem"),
-    )
-    mocker.patch.object(
-        certificates, "read_file", side_effect=["mock certificate", "mock private key"]
-    )
-    write = mocker.patch.object(certificates, "write_certificate_pair", return_value={})
-    mocker.patch.object(
-        certificates,
-        "_own_certificate",
-        return_value={"certificate": "mock certificate"},
-    )
+def test_certificate_status_with_malformed_pem(
+    client, admin_headers, certificate_paths
+):
+    public, _ = certificate_paths
+    public.write_text("invalid PEM")
+
+    response = client.get("/api/certificates/status", headers=admin_headers)
+
+    assert response.status_code == 200
+    summary = response.json["result"]["certificate"]
+    assert summary["fingerprint"] is None
+    assert summary["expires_in_days"] is None
+    assert summary["expiring_soon"] is False
+
+
+def test_generate_certificate_delegates_to_core(
+    app, client, admin_headers, certificate_paths
+):
+    public, key = certificate_paths
+    original = public.read_text()
     response = client.post("/api/certificates/generate", json={}, headers=admin_headers)
-    assert response.status_code == 200, response.json
-    assert write.call_args.args[1:] == ("mock certificate", "mock private key")
-    assert response.json["result"]["requires_restart"] is False
-    assert "mock private key" not in response.get_data(as_text=True)
+    assert response.status_code == 200
+    assert "PRIVATE KEY" not in response.get_data(as_text=True)
+    result = response.json["result"]
+    assert result["requires_restart"] is False
+    assert result["certificate"]["certificate"] == public.read_text() != original
+    assert Path(result["backups"]["certificate"]).read_text() == original
+    validate_certificate_pair(public.read_text(), key.read_text(), app.config["ID"])
 
 
-def test_connection_state_marks_stopped_node_stale(client, admin_headers, mocker):
-    manager = mocker.patch.object(
-        certificates, "NodeConnectionStateManager"
-    ).return_value
-    manager.get_connection_state.return_value.to_dict.return_value = {
-        "state": "connected"
-    }
-    manager.get_connection_history.return_value = []
+@pytest.mark.parametrize(
+    "state,stale",
+    [
+        (NodeProcessManager.State.STOPPED, True),
+        (NodeProcessManager.State.RUNNING, False),
+    ],
+)
+def test_connection_state_marks_stopped_node_stale(
+    app, client, admin_headers, process_manager, mocker, state, stale
+):
+    mocker.patch.object(
+        process_manager, "get_status", autospec=True, return_value=state
+    )
+    manager = NodeConnectionStateManager(app.extensions["node_api_config"].node_config)
+    manager.set_state(
+        state=ClientStatus.CONNECTED, host="localhost", port="50051", mtls=False
+    )
     response = client.get("/api/certificates/connection", headers=admin_headers)
     assert response.status_code == 200
-    assert response.json["result"]["stale"] is True
-    assert response.json["result"]["state"] == {"state": "connected"}
+    result = response.json["result"]
+    assert result["stale"] is stale
+    assert result["state"]["state"] == "connected"
+    assert result["node_state"] == state.value

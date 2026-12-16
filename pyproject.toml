@@ -39,6 +39,9 @@ members = [
     "packages/node-ui",
 ]
 
+[tool.pytest.ini_options]
+tmp_path_retention_policy = "none"
+
 [tool.ruff]
 line-length = 88
 indent-width = 4

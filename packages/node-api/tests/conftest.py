@@ -1,3 +1,6 @@
+# This file is originally part of Fed-BioMed
+# SPDX-License-Identifier: Apache-2.0
+
 from configparser import ConfigParser
 from pathlib import Path
 from unittest.mock import patch
@@ -7,16 +10,13 @@ from cachelib import SimpleCache
 from fedbiomed.common.constants import NODE_DATA_FOLDER, UserRoleType
 from fedbiomed.common.logger import logger
 from fedbiomed.node.config import NodeConfig, node_component
-from fedbiomed.node.dataset_manager import DatasetManager
+from fedbiomed.node.db_entries import NodeProcessStateEntry
 from fedbiomed.node.node_pm import NodeProcessManager
-from fedbiomed.node.training_plan_security_manager import TrainingPlanSecurityManager
 from fedbiomed_node_api import application
+from fedbiomed_node_api import services as api_services
 from fedbiomed_node_api.config import Config
-from fedbiomed_node_api.db import UserDatabase
 from fedbiomed_node_api.helpers.auth_helpers import set_password_hash
 from flask_jwt_extended import create_access_token, create_refresh_token
-from tinydb import TinyDB
-from tinydb.storages import MemoryStorage
 
 
 @pytest.fixture
@@ -43,7 +43,7 @@ def app_factory(tmp_path, mocker):
                 },
             }
         )
-        node_config = mocker.Mock(spec=NodeConfig)
+        node_config = mocker.create_autospec(NodeConfig, instance=True)
         node_config.COMPONENT_TYPE = NodeConfig.COMPONENT_TYPE
         node_config._cfg = parser
         node_config.sections.side_effect = parser.sections
@@ -59,50 +59,42 @@ def app_factory(tmp_path, mocker):
             config.node_config = node_config
             config.configuration.update(
                 ID=node_id,
+                ENABLE_NODE_MANAGEMENT=True,
                 NODE_FEDBIOMED_ROOT=str(root),
                 DATA_PATH_RW=str(data),
                 DATA_PATH_SAVE=str(data),
-                NODE_DB_PATH=str(root / "node.sqlite"),
+                NODE_DB_PATH=node_config.getpath("default", "db"),
+                GUI_DB_PATH=str(root / "users.json"),
+                DEFAULT_ADMIN_CREDENTIAL={
+                    "email": "admin@example.org",
+                    "password": "Test1234",
+                },
             )
-
-        users = TinyDB(storage=MemoryStorage)
-        user_database = mocker.Mock(spec=UserDatabase)
-        user_database.table.side_effect = users.table
-        users.table("Users").insert(
-            {
-                "user_id": "user_admin",
-                "user_email": "admin@example.org",
-                "user_name": "Test",
-                "user_surname": "Admin",
-                "user_role": UserRoleType.ADMIN,
-            }
-        )
-        datasets = mocker.Mock(spec=DatasetManager)
-        datasets.list_my_datasets.return_value = []
-        datasets.search_conflicting_tags.return_value = []
-        datasets.get_dataset.return_value = None
-        process = mocker.Mock(spec=NodeProcessManager)
-        process.get_status.return_value = NodeProcessManager.State.STOPPED
-        process.get_process_state.return_value.to_dict.return_value = {
-            "state": "stopped"
-        }
-
-        def initialize(app, _config):
-            app.extensions["node_api_services"] = {
-                "user_database": user_database,
-                "dataset_manager": datasets,
-                "node_process_manager": process,
-                "training_plan_manager": mocker.Mock(spec=TrainingPlanSecurityManager),
-                "cache": SimpleCache(),
-                "repository_file_sizes": {},
-            }
 
         with (
             patch.object(
                 Config, "generate_config", autospec=True, side_effect=configure
             ),
-            patch.object(application, "init_services", side_effect=initialize),
+            patch.object(api_services, "DatasetManager", autospec=True),
+            patch.object(api_services, "NodeProcessManager", autospec=True) as process,
+            patch.object(api_services, "TrainingPlanSecurityManager", autospec=True),
+            patch.object(
+                api_services,
+                "FileSystemCache",
+                autospec=True,
+                return_value=SimpleCache(),
+            ),
         ):
+            process.return_value.get_status.return_value = (
+                NodeProcessManager.State.STOPPED
+            )
+            process.return_value.get_process_state.return_value = NodeProcessStateEntry(
+                node_id=node_id,
+                node_name="Test node",
+                state="stopped",
+                action="stop",
+                pid=123,
+            )
             return application.create_app(
                 root,
                 {
@@ -120,15 +112,28 @@ def app(app_factory):
 
 
 @pytest.fixture
-def node_app_factory(tmp_path, monkeypatch, mocker):
+def minimum_samples():
+    """Default for on-disk nodes, overridable by individual test cases."""
+    return 2
+
+
+@pytest.fixture
+def node_app_factory(tmp_path, monkeypatch, mocker, minimum_samples):
     """Create on-disk node state for integration and full API workflows."""
-    mocker.patch.object(logger, "set_application_logs")
-    mocker.patch.object(logger, "set_security_logs")
+    # Core resolves these overrides on every read, including certificate replacement.
+    for key in (
+        "FBM_DEFAULT_DB",
+        "FBM_CERTIFICATE_PUBLIC_KEY",
+        "FBM_CERTIFICATE_PRIVATE_KEY",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    mocker.patch.object(logger, "set_application_logs", autospec=True)
+    mocker.patch.object(logger, "set_security_logs", autospec=True)
 
     def make(name="node"):
         root = tmp_path / name
         with monkeypatch.context() as environment:
-            environment.setenv("FBM_SECURITY_MINIMUM_SAMPLES", "2")
+            environment.setenv("FBM_SECURITY_MINIMUM_SAMPLES", str(minimum_samples))
             environment.setenv("DATA_PATH", str(root / NODE_DATA_FOLDER))
             node_component.initiate(str(root))
             return application.create_app(root, {"TESTING": True})
@@ -246,15 +251,15 @@ def process_manager(services):
 
 
 @pytest.fixture
-def dataset_record(data_dir, dataset_body):
-    """Provide dataset metadata for route tests."""
-    return {
-        "dataset_id": "dataset_test",
-        "name": dataset_body["name"],
-        "description": dataset_body["desc"],
-        "tags": dataset_body["tags"],
-        "path": str(data_dir / dataset_body["path"][0]),
-    }
+def core_dataset(dataset_manager, sample_csv):
+    """Register a real CSV through Core without sending a setup request."""
+    return dataset_manager.add_database(
+        name="Sample",
+        data_type="csv",
+        tags=["sample"],
+        description="API integration test",
+        path=str(sample_csv),
+    )
 
 
 @pytest.fixture

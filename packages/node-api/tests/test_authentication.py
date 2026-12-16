@@ -1,3 +1,6 @@
+# This file is originally part of Fed-BioMed
+# SPDX-License-Identifier: Apache-2.0
+
 from datetime import timedelta
 
 import pytest
@@ -56,7 +59,7 @@ def test_refresh_returns_new_tokens(app, client, normal_user, headers_for):
 
 def test_refresh_rejects_access_token(client, user_headers):
     response = client.get(REFRESH, headers=user_headers)
-    assert response.status_code in (401, 422)
+    assert response.status_code == 422
     assert response.json["msg"] == "Only refresh tokens are allowed"
 
 

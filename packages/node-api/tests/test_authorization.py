@@ -1,6 +1,8 @@
+# This file is originally part of Fed-BioMed
+# SPDX-License-Identifier: Apache-2.0
+
 import pytest
 from fedbiomed.common.constants import UserRoleType
-from tinydb import Query
 
 ADMIN_ENDPOINTS = [
     ("GET", "/api/admin/users/list"),
@@ -46,17 +48,19 @@ def test_admin_allowed(client, admin_headers, admin_user):
 
 def test_demoted_admin_cannot_reuse_old_token(client, users, admin_user, admin_headers):
     users.update(
-        {"user_role": UserRoleType.USER}, Query().user_id == admin_user["user_id"]
+        {"user_role": UserRoleType.USER},
+        lambda user: user["user_id"] == admin_user["user_id"],
     )
     assert client.get("/api/admin/users/list", headers=admin_headers).status_code == 403
 
 
 def test_deleted_admin_cannot_reuse_token(client, users, admin_user, admin_headers):
-    users.remove(Query().user_id == admin_user["user_id"])
-    assert client.get("/api/admin/users/list", headers=admin_headers).status_code in (
-        400,
-        401,
-        403,
+    users.remove(lambda user: user["user_id"] == admin_user["user_id"])
+    response = client.get("/api/admin/users/list", headers=admin_headers)
+    assert response.status_code == 400
+    assert (
+        response.json["message"]
+        == "Can not check user role. Please contact system provider"
     )
 
 

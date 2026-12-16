@@ -1,3 +1,6 @@
+# This file is originally part of Fed-BioMed
+# SPDX-License-Identifier: Apache-2.0
+
 import pytest
 from fedbiomed.common.constants import UserRequestStatus, UserRoleType
 from fedbiomed_node_api.helpers.auth_helpers import set_password_hash
