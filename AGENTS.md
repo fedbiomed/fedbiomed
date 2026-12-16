@@ -111,8 +111,9 @@ touch:
 - Secure aggregation and certificates (`*/secagg/`, `fedbiomed/common/certificate_manager.py`)
 - Dataset paths and file access (anything that resolves a path received over the network)
 - GUI and API authentication, and network exposure (`packages/node-ui/`, `packages/node-api/`)
-
-Never log secrets, keys or patient data.
+- Never log secrets, keys or patient data.
+- Never expose raw patient data, credentials, private keys or sensitive payloads.
+- Follow `docs/developer/security-logging.md` for structured audit events and required operation identifiers.
 
 ## Definition of done
 
