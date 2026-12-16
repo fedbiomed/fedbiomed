@@ -107,7 +107,7 @@ def test_new_manager_saves_no_state(manager, db_path):
 def test_start_spawns_the_node_and_saves_its_state(
     mocker, manager, config, db_path, popen, process_active, background
 ):
-    mocker.patch("fedbiomed.node.node_pm._utc_now", return_value="now")
+    mocker.patch("fedbiomed.node.node_pm.utc_iso", return_value="now")
     mocker.patch("fedbiomed.node.node_pm.getpass.getuser", return_value="me")
     node_args = {"gpu": False, "gpu_num": 1, "gpu_only": False, "debug": True}
     # Reported running until the foreground wait ends
@@ -176,7 +176,7 @@ def test_start_keeps_nothing_of_the_previous_run(
     # Fails on a new column, to be filled here
     assert set(previous) == set(NodeProcessStateEntry.__table__.columns.keys())
     _save(db_path, **previous)
-    mocker.patch("fedbiomed.node.node_pm._utc_now", return_value="now")
+    mocker.patch("fedbiomed.node.node_pm.utc_iso", return_value="now")
 
     manager.start(node_args={"gpu": False}, background=True)
 
@@ -431,7 +431,7 @@ def test_status_saves_a_running_node_whose_process_is_gone(
 ):
     """It crashed, was killed, or the machine restarted."""
     _save(db_path, exit_code=None)
-    mocker.patch("fedbiomed.node.node_pm._utc_now", return_value="now")
+    mocker.patch("fedbiomed.node.node_pm.utc_iso", return_value="now")
 
     assert manager.get_status() is State.STOPPED
 

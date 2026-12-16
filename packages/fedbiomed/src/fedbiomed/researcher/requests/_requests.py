@@ -626,7 +626,6 @@ class Requests(metaclass=SingletonMeta):
             # minify does not provide any specific exception
             logger.error(f"This file is not a python file ({e})")
             return {}
-        print(tp_source)
         # send message to node(s)
         message = ApprovalRequest(
             researcher_id=self._researcher_id,
