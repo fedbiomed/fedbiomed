@@ -19,9 +19,9 @@ ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 
 
 @pytest.fixture
-def manager(tmp_path):
+def manager(node_db_path):
     return TrainingPlanSecurityManager(
-        db=str(tmp_path / "node.json"),
+        db=node_db_path,
         node_id="node_1",
         node_name="node",
         tp_approval=True,
@@ -317,9 +317,9 @@ def test_status_reply_of_an_unknown_plan(manager):
     assert "Unknown training plan" in reply.get_param("msg")
 
 
-def test_status_reply_when_approval_is_not_required(tmp_path):
+def test_status_reply_when_approval_is_not_required(node_db_path):
     manager = TrainingPlanSecurityManager(
-        db=str(tmp_path / "node.json"), node_id="node_1", node_name="node"
+        db=node_db_path, node_id="node_1", node_name="node"
     )
 
     reply = manager.reply_training_plan_status_request(_status_request())

@@ -20,13 +20,8 @@ STATE = {
 
 
 @pytest.fixture
-def db_path(tmp_path):
-    return str(tmp_path / "node.json")
-
-
-@pytest.fixture
-def manager(tmp_path, db_path):
-    return NodeStateManager(dir=str(tmp_path), node_id="node_1", db_path=db_path)
+def manager(tmp_path, node_db_path):
+    return NodeStateManager(dir=str(tmp_path), node_id="node_1", db_path=node_db_path)
 
 
 @pytest.fixture
@@ -60,12 +55,12 @@ def test_adding_again_in_a_round_keeps_its_state(manager):
     assert manager.get("exp_1", state_id) == {"step": 1}
 
 
-def test_state_is_read_back_by_the_next_round(tmp_path, db_path):
-    previous = NodeStateManager(str(tmp_path), "node_1", db_path)
+def test_state_is_read_back_by_the_next_round(tmp_path, node_db_path):
+    previous = NodeStateManager(str(tmp_path), "node_1", node_db_path)
     previous.initialize()
     state_id = previous.add("exp_1", dict(STATE))
 
-    current = NodeStateManager(str(tmp_path), "node_1", db_path)
+    current = NodeStateManager(str(tmp_path), "node_1", node_db_path)
     current.initialize(previous_state_id=state_id)
 
     assert current.get("exp_1", current.previous_state_id) == STATE
@@ -91,8 +86,8 @@ def test_get_refuses_state_not_saved_for_the_experiment(
         manager.get(experiment_id, state_id)
 
 
-def test_get_refuses_state_of_incompatible_version(manager, db_path):
-    with get_database(db_path).transaction() as session:
+def test_get_refuses_state_of_incompatible_version(manager, node_db_path):
+    with get_database(node_db_path).transaction() as session:
         session.add(
             NodeStateEntry(
                 state_id="s1",

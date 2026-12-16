@@ -19,7 +19,6 @@ from fedbiomed.common.dataloadingplan import DataLoadingPlan
 from fedbiomed.common.datamanager import DataManager
 from fedbiomed.common.exceptions import (
     FedbiomedError,
-    FedbiomedOptimizerError,
     FedbiomedRoundError,
     FedbiomedSecureAggregationError,
     FedbiomedUserInputError,
@@ -399,19 +398,12 @@ class Round:
 
         # Process Optimizer auxiliary variables, if any.
         try:
-            error_message = self.process_optim_aux_var()
-        except Exception as e:
-            logger.error(
-                f"Error while processing optimizer auxiliary variables: Details: {repr(e)}"
-            )
+            self.process_optim_aux_var()
+        except Exception as exc:
+            error_message = f"Cannot process Optimizer auxiliary variables: {repr(exc)}"
+            logger.error(error_message)
             logger.debug(
                 f"Optimizer auxiliary variables processing error details: {traceback.format_exc()}"
-            )
-            return self._send_round_reply(success=False, message=error_message)
-
-        if error_message is not None:
-            logger.error(
-                f"Error while processing optimizer auxiliary variables: {error_message}"
             )
             return self._send_round_reply(success=False, message=error_message)
 
@@ -468,7 +460,7 @@ class Round:
                     )
             else:
                 logger.error(
-                    f"{ErrorNumbers.FB314.value}: Can not execute validation routine due to missing testing dataset"
+                    f"{ErrorNumbers.FB314.value}: Can not execute validation routine due to missing testing dataset. "
                     f"Please make sure that `test_ratio` has been set correctly",
                     researcher_id=self.researcher_id,
                 )
@@ -505,7 +497,7 @@ class Round:
 
             try:
                 results["optim_aux_var"] = self.collect_optim_aux_var()
-            except (FedbiomedOptimizerError, FedbiomedRoundError) as exc:
+            except Exception as exc:
                 error_message = (
                     f"Cannot collect Optimizer auxiliary variables: {repr(exc)}"
                 )
@@ -538,7 +530,7 @@ class Round:
                         )
                     except Exception as e:
                         logger.error(
-                            f"Undetermined error during the validation phase on local parameter updates"
+                            f"Undetermined error during the validation phase on local parameter updates: "
                             f"{repr(e)}",
                             researcher_id=self.researcher_id,
                         )
@@ -612,16 +604,8 @@ class Round:
                 )
 
             # end : clean the namespace
-            try:
-                del self.training_plan
-                del CurrentTPModule
-            except Exception as e:
-                logger.error(
-                    f"Exception raised while deleting training plan instance: {repr(e)}"
-                )
-                logger.debug(
-                    f"Training plan instance deletion error details: {traceback.format_exc()}"
-                )
+            del self.training_plan
+            del CurrentTPModule
 
             return self._send_round_reply(
                 success=True,
@@ -780,54 +764,42 @@ class Round:
         )
         return reply
 
-    def process_optim_aux_var(self) -> Optional[str]:
-        """Process researcher-emitted Optimizer auxiliary variables, if any.
-        Reset auxiliary variables to zero vectors for local parameters.
+    def process_optim_aux_var(self) -> None:
+        """Pass researcher-emitted Optimizer auxiliary variables, if any, to the Optimizer.
 
-        Returns:
-            Error message, empty if the operation was successful.
+        Auxiliary variables of local parameters are reset to zero vectors.
+
+        Raises:
+            FedbiomedRoundError: if the TrainingPlan does not manage a compatible Optimizer,
+                or if Secure Aggregation is active and more than one Optimizer module
+                requires auxiliary variables.
+            FedbiomedOptimizerError: if the Optimizer fails to ingest the auxiliary variables.
         """
-        # Early-exit if there are no auxiliary variables to process.
         if not any(self.aux_vars):
-            return None
-        # Fetch the training plan's BaseOptimizer.
-        try:
-            optimizer = self._get_base_optimizer()
-        except FedbiomedRoundError as exc:
-            return str(exc)
-        # Verify that the BaseOptimizer wraps an Optimizer.
+            return
+        optimizer = self._get_base_optimizer()
         if not isinstance(optimizer.optimizer, Optimizer):
-            return (
+            raise FedbiomedRoundError(
                 "Received Optimizer auxiliary variables, but the "
                 "TrainingPlan does not manage a compatible Optimizer."
             )
-        # Pass auxiliary variables to the Optimizer.
-        try:
-            full_model_weights = self.training_plan.get_model_params(
-                only_trainable=False, exclude_buffers=False, local_params=None
-            )
-            local_params = list(
-                self.training_plan.filter_model_params_by_tags(
-                    full_model_weights, required_tags={"local"}
-                ).keys()
-            )
-            aux_vars = optimizer.optimizer.restore_aux(
-                self.aux_vars, full_model_weights, local_params
-            )
-            optimizer.optimizer.set_aux(aux_vars)
-        except FedbiomedOptimizerError as exc:
-            return (
-                "TrainingPlan Optimizer failed to ingest the provided "
-                f"auxiliary variables: {repr(exc)}"
-            )
-        # early stop if secagg is activated and optimizer has more than one module that accepts
-        # auxiliary variable
         if optimizer.count_nb_auxvar() > 1 and self._secure_aggregation.use_secagg:
-            return (
-                "Can not parse more than one `declearn` module requiring auxiliary variables while"
-                " Secure Aggregation activated. Aborting..."
+            raise FedbiomedRoundError(
+                "Can not parse more than one `declearn` module requiring auxiliary "
+                "variables while Secure Aggregation activated."
             )
-        return None
+        full_model_weights = self.training_plan.get_model_params(
+            only_trainable=False, exclude_buffers=False, local_params=None
+        )
+        local_params = list(
+            self.training_plan.filter_model_params_by_tags(
+                full_model_weights, required_tags={"local"}
+            ).keys()
+        )
+        aux_vars = optimizer.optimizer.restore_aux(
+            self.aux_vars, full_model_weights, local_params
+        )
+        optimizer.optimizer.set_aux(aux_vars)
 
     def _set_random_state(self) -> None:
         """Sets the random state of the node at the beginning of a `Round`.
@@ -1155,9 +1127,7 @@ class Round:
 
         Raises:
 
-            FedbiomedRoundError: - When the method `training_data` of training plan
-                                    has unsupported arguments.
-                                 - Error while calling `training_data` method
+            FedbiomedRoundError: - Error while calling `training_data` method
                                  - If the return value of `training_data` is not an instance of
                                    `fedbiomed.common.datamanager.DataManager`.
                                  - If `load` method of DataManager returns an error
@@ -1168,13 +1138,6 @@ class Round:
         )  # FIXME: type is not part of the BaseTrainingPlan API
         try:
             data_manager = self.training_plan.training_data()
-        except TypeError as e:
-            # FIXME; TypeError could occur within the training_data method.
-            raise FedbiomedRoundError(
-                f"{ErrorNumbers.FB314.value}, `The method `training_data` of the "
-                f"{str(training_plan_type)} should not take any arguments."
-                f"Instead, the following error occurred: {repr(e)}"
-            ) from e
         except Exception as e:
             raise FedbiomedRoundError(
                 f"{ErrorNumbers.FB314.value}, `The method `training_data` of the "
@@ -1212,14 +1175,7 @@ class Round:
                 *self._dlp_and_loading_block_metadata
             )
 
-        try:
-            data_manager.load_dataset(**controller_kwargs)
-        except FedbiomedError as e:
-            raise e
-        except Exception as e:
-            raise FedbiomedRoundError(
-                f"{ErrorNumbers.FB314.value}: Error while initializing dataset; {repr(e)}"
-            ) from e
+        data_manager.load_dataset(**controller_kwargs)
 
         # All Framework based data managers have the same methods
         # If testing ratio is 0,

@@ -162,12 +162,13 @@ def issued_certificate():
 # -----------------------------------------------------------------------------
 
 
-def test_certificate_manager_initialization(tmp_path, third_party_certificate):
+def test_certificate_manager_initialization(
+    researcher_db_path, third_party_certificate
+):
     """A manager opened on a path reads and writes that database."""
-    db_path = str(tmp_path / "certs.json")
     certificate = third_party_certificate()
     cm = CertificateManager(
-        db_path=db_path, component_type=ComponentType.RESEARCHER.name
+        db_path=researcher_db_path, component_type=ComponentType.RESEARCHER.name
     )
     cm.register(
         certificate=certificate,
@@ -175,27 +176,25 @@ def test_certificate_manager_initialization(tmp_path, third_party_certificate):
     )
 
     reopened = CertificateManager(
-        db_path=db_path, component_type=ComponentType.RESEARCHER.name
+        db_path=researcher_db_path, component_type=ComponentType.RESEARCHER.name
     )
     assert reopened.get(component_id=_NODE_A)["certificate"] == certificate
 
 
 @pytest.mark.parametrize("component_type", ["", "node", "GUI", "RESEARCHER "])
 def test_opening_for_something_that_is_not_a_component_type_refused(
-    tmp_path, component_type
+    researcher_db_path, component_type
 ):
     """The rules a registration is held to are the component's, so it names one.
 
     Neither of the two component types would select no rules at all.
     """
     with pytest.raises(FedbiomedCertificateError, match="not a component type"):
-        CertificateManager(
-            db_path=str(tmp_path / "certs.json"), component_type=component_type
-        )
+        CertificateManager(db_path=researcher_db_path, component_type=component_type)
 
 
 def test_manager_holds_the_rules_of_the_component_it_was_opened_for(
-    tmp_path, third_party_certificate
+    researcher_db_path, node_db_path, third_party_certificate
 ):
     """Two components' managers over the same certificate differ by their rules.
 
@@ -204,9 +203,9 @@ def test_manager_holds_the_rules_of_the_component_it_was_opened_for(
     """
     certificate = third_party_certificate()
     researcher_cm = CertificateManager(
-        str(tmp_path / "researcher.json"), ComponentType.RESEARCHER.name
+        researcher_db_path, ComponentType.RESEARCHER.name
     )
-    node_cm = CertificateManager(str(tmp_path / "node.json"), ComponentType.NODE.name)
+    node_cm = CertificateManager(node_db_path, ComponentType.NODE.name)
 
     # Stating no host, the certificate is one only a researcher registers
     researcher_cm.register(certificate=certificate, component_id=_NODE_A)
@@ -826,12 +825,12 @@ def test_generate_certificate_aborts_when_certificates_already_exist(tmp_path):
 
 
 @pytest.fixture
-def cert_db(tmp_path):
+def cert_db(tmp_path, researcher_db_path, node_db_path):
     """A researcher's and a node's certificate manager, each over its own database."""
     researcher_cm = CertificateManager(
-        str(tmp_path / "researcher.json"), ComponentType.RESEARCHER.name
+        researcher_db_path, ComponentType.RESEARCHER.name
     )
-    node_cm = CertificateManager(str(tmp_path / "node.json"), ComponentType.NODE.name)
+    node_cm = CertificateManager(node_db_path, ComponentType.NODE.name)
 
     return SimpleNamespace(
         researcher_cm=researcher_cm, node_cm=node_cm, tmp=str(tmp_path)
@@ -1231,14 +1230,13 @@ def test_certificate_expiring_beyond_the_window_is_registered_silently(cert_db):
 
 
 @pytest.fixture
-def bundle_env(tmp_path, issued_certificate):
+def bundle_env(researcher_db_path, issued_certificate):
     """Certificate database for the trusted-certificate provider tests.
 
     The bundle serves the researcher, which is the component registering here.
     """
-    db_path = str(tmp_path / "certs.json")
     cm = CertificateManager(
-        db_path=db_path, component_type=ComponentType.RESEARCHER.name
+        db_path=researcher_db_path, component_type=ComponentType.RESEARCHER.name
     )
 
     def register(component_id, pem=None, upsert=False):
@@ -1253,7 +1251,7 @@ def bundle_env(tmp_path, issued_certificate):
 
     return SimpleNamespace(
         cm=cm,
-        db_path=db_path,
+        db_path=researcher_db_path,
         register=register,
         # A real (~5 year) certificate, so expiry parsing has something to read.
         real_certificate=issued_certificate,
@@ -1281,15 +1279,14 @@ def test_bundle_kept_while_database_is_unreadable(bundle_env):
     provider = TrustedCertificateBundle(bundle_env.db_path)
     assert pem_a.encode() in provider()
 
-    sqlite_path = os.path.splitext(bundle_env.db_path)[0] + ".sqlite"
-    with open(sqlite_path, "rb") as file:
+    with open(bundle_env.db_path, "rb") as file:
         content = file.read()
-    with open(sqlite_path, "wb") as file:
+    with open(bundle_env.db_path, "wb") as file:
         file.write(b"not a database" * 1000)
 
     assert pem_a.encode() in provider()
 
-    with open(sqlite_path, "wb") as file:
+    with open(bundle_env.db_path, "wb") as file:
         file.write(content)
     pem_b = bundle_env.register(_NODE_B)
     assert pem_b.encode() in provider()

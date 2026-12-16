@@ -4,7 +4,6 @@ import sysconfig
 from pathlib import Path
 
 import pytest
-
 from fedbiomed.common.constants import (
     CACHE_FOLDER_NAME,
     CONFIG_FOLDER_NAME,
@@ -41,7 +40,7 @@ def write_component(tmp_path):
         cfg["default"] = {
             "id": component_id,
             "component": component,
-            "db": os.path.join("..", VAR_FOLDER_NAME, f"db_{component_id}.json"),
+            "db": os.path.join("..", VAR_FOLDER_NAME, f"db_{component_id}.sqlite"),
         }
         cfg["certificate"] = {
             "public_key": os.path.join("certs", f"{component_id}.pem")
@@ -182,8 +181,8 @@ def test_get_existing_component_db_paths(tmp_path, write_component):
     write_component("node-2")
 
     assert get_existing_component_db_paths(str(tmp_path)) == {
-        "node-1": str(tmp_path / "node-1" / VAR_FOLDER_NAME / "db_node-1.json"),
-        "node-2": str(tmp_path / "node-2" / VAR_FOLDER_NAME / "db_node-2.json"),
+        "node-1": str(tmp_path / "node-1" / VAR_FOLDER_NAME / "db_node-1.sqlite"),
+        "node-2": str(tmp_path / "node-2" / VAR_FOLDER_NAME / "db_node-2.sqlite"),
     }
 
 

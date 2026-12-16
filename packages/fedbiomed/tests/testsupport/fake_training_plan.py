@@ -7,6 +7,7 @@ from unittest import mock
 import torch
 from fedbiomed.common.constants import TrainingPlans
 from fedbiomed.common.datamanager import DataManager
+from fedbiomed.common.dataset import Dataset
 from fedbiomed.common.models import Model
 from fedbiomed.common.optimizers import BaseOptimizer
 from fedbiomed.common.training_plans import (
@@ -14,7 +15,6 @@ from fedbiomed.common.training_plans import (
     FedSGDRegressor,
     TorchTrainingPlan,
 )
-from torch.utils.data import Dataset
 
 
 # Fakes TrainingPlan (either `fedbiomed.common.torchnn`` or `fedbiomed.common.fedbiosklearn`)
@@ -35,7 +35,6 @@ class FakeModel(BaseTrainingPlan):
         super().__init__()
         # For testing Job model_args
         self.model_args = model_args
-        self._type = "DummyTrainingPlan"
         self._optimizer_args = {}
         self._model = mock.create_autospec(Model, instance=True)
         self._model.get_weights.return_value = {"coefs": [1, 2, 3, 4]}
@@ -58,10 +57,6 @@ class FakeModel(BaseTrainingPlan):
 
     def model(self):
         return self._model
-
-    def type(self):
-        """Getter for TrainingPlan Type."""
-        return self.__type
 
     def load(self, path: str, to_params: bool):
         """Fakes `load` method of TrainingPlan classes,
@@ -132,8 +127,31 @@ class FakeModel(BaseTrainingPlan):
         """
         time.sleep(FakeModel.SLEEPING_TIME)
 
-    def testing_routine(self, metric, history_monitor, before_train: bool):
+    def testing_routine(self, metric, metric_args, history_monitor, before_train: bool):
         pass
+
+
+class FakeSamples(Dataset):
+    """Five samples, loaded from nowhere."""
+
+    def load(self, root, to_format, **kwargs):
+        pass
+
+    def __len__(self):
+        return 5
+
+    def __getitem__(self, idx):
+        return torch.tensor([float(idx)]), torch.tensor(1.0)
+
+
+class FakeDataPlan(FakeModel):
+    """`FakeModel` training on `FakeSamples` with the PyTorch data manager."""
+
+    def type(self):
+        return TrainingPlans.TorchTrainingPlan
+
+    def training_data(self):
+        return DataManager(dataset=FakeSamples())
 
 
 class FakeTorchTrainingPlan(FakeModel, TorchTrainingPlan):
@@ -180,44 +198,3 @@ class FakeTorchTrainingPlan2(TorchTrainingPlan):
 
     def training_step(self):
         pass
-
-
-class DeclearnAuxVarModel(FakeModel):
-    """for specific test that  tests declearn specific optimizer compatibility"""
-
-    OPTIM = None
-    TYPE = None
-
-    class CustomDataset(Dataset):
-        def __init__(self, *args):
-            self.value = torch.Tensor([[1, 2, 3], [1, 2, 3]])
-            self.target = torch.Tensor([1, 1])
-
-        def __getitem__(self, index):
-            return self.value[index], self.target[index]
-
-        def __len__(self):
-            return self.target.shape[0]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        # overriding specific component
-        self._optimizer = DeclearnAuxVarModel.OPTIM
-
-    def training_data(self):
-        return DataManager(dataset=self.CustomDataset())
-
-    def type(self):
-        return DeclearnAuxVarModel.TYPE
-
-    def training_routine(self, **kwargs):
-        td = self.training_data()
-        td.load(TrainingPlans.TorchTrainingPlan)
-        all_s = td.load_all_samples()
-
-        for v, t in all_s:
-            o = self._optimizer._model.model(v)
-            loss = t - o  # stupid loss function, created only for the sake of testing
-            loss.backward()
-            self._optimizer.step()
-        return super().training_routine(**kwargs)

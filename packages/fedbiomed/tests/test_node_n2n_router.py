@@ -1,414 +1,232 @@
 import asyncio
-import os
-import tempfile
 import time
-import unittest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call
 
+import pytest
 from fedbiomed.common.message import InnerMessage, KeyReply, OverlayMessage
+from fedbiomed.common.synchro import EventWaitExchange
 from fedbiomed.node.requests._n2n_router import NodeToNodeRouter, _NodeToNodeAsyncRouter
+from fedbiomed.transport.controller import GrpcController
+
+_MODULE = "fedbiomed.node.requests._n2n_router"
+_NODE_ID = "test-node-id"
 
 
-class DummyException(Exception):
-    pass
+class _Stop(Exception):
+    """Ends a loop the test drives."""
 
 
-class TestNodeToNodeAsyncRouter(unittest.IsolatedAsyncioTestCase, unittest.TestCase):
-    """Test for node2node router module, _NodeToNodeAsyncRouter class"""
+def _overlay_message(dest_node_id=_NODE_ID):
+    return OverlayMessage(
+        node_id="n1",
+        dest_node_id=dest_node_id,
+        overlay=b"content",
+        researcher_id="r1",
+        setup=False,
+        salt=b"salt",
+        nonce=b"nonce",
+    )
 
-    def setUp(self):
-        self.async_queue_patch = patch(
-            "fedbiomed.node.requests._n2n_router.asyncio.Queue", autospec=True
+
+def _router(router_class, db_path):
+    return router_class(
+        _NODE_ID,
+        db_path,
+        MagicMock(spec=GrpcController),
+        MagicMock(spec=EventWaitExchange),
+        MagicMock(spec=EventWaitExchange),
+    )
+
+
+def _wait_until(condition):
+    deadline = time.time() + 2
+    while not condition():
+        assert time.time() < deadline, "router thread did not answer"
+        time.sleep(0.01)
+
+
+async def _await_until(condition):
+    deadline = time.time() + 2
+    while not condition():
+        assert time.time() < deadline, "router did not answer"
+        await asyncio.sleep(0.01)
+
+
+@pytest.fixture
+def channel(mocker):
+    """Overlay channel, which decrypts the message into a key reply."""
+    channel = mocker.patch(f"{_MODULE}.OverlayChannel", autospec=True).return_value
+    channel.format_incoming_overlay.return_value = KeyReply(
+        dest_node_id=_NODE_ID, node_id="n1", public_key=b"k", secagg_id="s"
+    )
+    return channel
+
+
+@pytest.fixture
+def controller(mocker):
+    """Message handler, which returns the arguments of its final step."""
+    controller = mocker.patch(
+        f"{_MODULE}.NodeToNodeController", autospec=True
+    ).return_value
+    controller.handle.return_value = {"key": "value"}
+    return controller
+
+
+@pytest.fixture
+def async_router(channel, controller, node_db_path):
+    return _router(_NodeToNodeAsyncRouter, node_db_path)
+
+
+@pytest.mark.asyncio
+async def test_submitted_message_is_processed_then_forgotten(async_router, controller):
+    run = asyncio.create_task(async_router._run_async())
+    try:
+        await async_router._submit(_overlay_message())
+        await _await_until(lambda: controller.final.await_count)
+        await _await_until(lambda: not async_router._active_tasks)
+
+        assert not async_router._task_clean_active_tasks.done()
+        controller.final.assert_awaited_once_with("KeyReply", key="value")
+    finally:
+        run.cancel()
+        async_router._task_clean_active_tasks.cancel()
+        await asyncio.gather(
+            run, async_router._task_clean_active_tasks, return_exceptions=True
         )
-        self.async_queue_patch.side_effect = AsyncMock()
-        self.n2n_controller_patch = patch(
-            "fedbiomed.node.requests._n2n_router.NodeToNodeController", autospec=True
-        )
-        self.n2n_controller_patch.side_effect = AsyncMock()
-        self.format_overlay_channel_patch = patch(
-            "fedbiomed.node.requests._n2n_router.OverlayChannel", autospec=True
-        )
 
-        self.async_queue_patcher = self.async_queue_patch.start()
-        self.n2n_controller_patcher = self.n2n_controller_patch.start()
-        self.format_overlay_channel_patcher = self.format_overlay_channel_patch.start()
 
-        self.grpc_controller_mock = MagicMock(autospec=True)
-        self.pending_requests_mock = MagicMock(autospec=True)
-        self.controller_data_mock = MagicMock(autospec=True)
+@pytest.mark.asyncio
+async def test_full_queue_drops_the_message(channel, controller, node_db_path, mocker):
+    mocker.patch(f"{_MODULE}.MAX_N2N_ROUTER_QUEUE_SIZE", 1)
+    async_router = _router(_NodeToNodeAsyncRouter, node_db_path)
 
-        self.temp_dir = tempfile.TemporaryDirectory()
-        self.db = os.path.join(self.temp_dir.name, "test.json")
-        self.n2n_async_router = _NodeToNodeAsyncRouter(
-            "test-node-id",
-            self.db,
-            self.grpc_controller_mock,
-            self.pending_requests_mock,
-            self.controller_data_mock,
-        )
+    await async_router._submit("first")
+    await async_router._submit("second")
 
-    def tearDown(self):
-        self.async_queue_patch.stop()
-        self.n2n_controller_patch.stop()
-        self.format_overlay_channel_patch.stop()
-        self.temp_dir.cleanup()
+    assert async_router._queue.qsize() == 1
+    assert async_router._queue.get_nowait() == "first"
 
-    async def test_n2n_async_router_01_remove_finished_tasks(self):
-        """Remove finished tasks of a n2n async router"""
 
-        # prepare
-        async def dummy_task(*args, **kwargs):
-            pass
-
-        t1 = asyncio.create_task(dummy_task())
-        t2 = asyncio.create_task(dummy_task())
-        t3 = asyncio.create_task(dummy_task())
-
-        # need to access private list of active tasks
-        active_tasks = self.n2n_async_router._active_tasks
-        # will not timeout
-        active_tasks[t1.get_name()] = {
+@pytest.mark.asyncio
+async def test_finished_task_leaves_the_active_tasks(async_router):
+    """A task unknown to the router is ignored."""
+    known, other, unknown = (asyncio.create_task(asyncio.sleep(0)) for _ in range(3))
+    for task in (known, other):
+        async_router._active_tasks[task.get_name()] = {
             "start_time": time.time(),
-            "task": t1,
-            "finally": False,
-        }
-        active_tasks[t2.get_name()] = {
-            "start_time": time.time(),
-            "task": t2,
+            "task": task,
             "finally": False,
         }
 
-        # 1. remove task existing in active tasks
+    await asyncio.gather(known, other, unknown)
 
-        # action
-        self.n2n_async_router._remove_finished_task(t1)
-        await asyncio.sleep(0.1)  # give time to complete task
+    async_router._remove_finished_task(known)
+    async_router._remove_finished_task(unknown)
+    await _await_until(lambda: len(async_router._active_tasks) == 1)
 
-        self.assertEqual(set(active_tasks.keys()), set([t2.get_name()]))
+    assert list(async_router._active_tasks) == [other.get_name()]
 
-        # 1. remove task not existing in active tasks
 
-        # action
-        self.n2n_async_router._remove_finished_task(t3)
-        await asyncio.sleep(0.1)  # give time to complete task
-
-        self.assertEqual(set(active_tasks.keys()), set([t2.get_name()]))
-
-    @patch("fedbiomed.node.requests._n2n_router.asyncio.sleep")
-    @patch("fedbiomed.node.requests._n2n_router.OVERLAY_MESSAGE_PROCESS_TIMEOUT", 0.5)
-    async def test_n2n_async_router_02_clean_active_tasks(
-        self,
-        asyncio_sleep,
-    ):
-        """Clean active tasks of a n2n async router"""
-        # prepare
-        asyncio_sleep.side_effect = [None, DummyException]
-
-        async def dummy_task(*args, **kwargs):
-            pass
-
-        t1 = asyncio.create_task(dummy_task())
-        t2 = asyncio.create_task(dummy_task())
-        start_time = time.time()
-
-        # need to access private list of active tasks
-        active_tasks = self.n2n_async_router._active_tasks
-        # will not timeout
-        active_tasks[t1.get_name()] = {
-            "start_time": start_time,
-            "task": t1,
-            "finally": False,
+@pytest.mark.asyncio
+async def test_timed_out_task_is_cancelled_once(async_router, mocker):
+    mocker.patch(f"{_MODULE}.OVERLAY_MESSAGE_PROCESS_TIMEOUT", 0.5)
+    # Two cleaning passes, then the loop ends
+    aio = mocker.patch(f"{_MODULE}.asyncio", wraps=asyncio)
+    aio.sleep = AsyncMock(side_effect=[None, None, _Stop])
+    recent, late = MagicMock(), MagicMock()
+    now = time.time()
+    async_router._active_tasks.update(
+        {
+            "recent": {"start_time": now, "task": recent, "finally": False},
+            "late": {"start_time": now - 1, "task": late, "finally": False},
         }
-        # will timeout
-        active_tasks[t2.get_name()] = {
-            "start_time": start_time - 1,
-            "task": t2,
-            "finally": False,
-        }
-
-        # action
-        with self.assertRaises(DummyException):
-            await self.n2n_async_router._clean_active_tasks()
-
-        # checks
-        self.assertEqual(active_tasks[t1.get_name()]["finally"], False)
-        self.assertEqual(active_tasks[t2.get_name()]["finally"], True)
-
-    @patch(
-        "fedbiomed.node.requests._n2n_router._NodeToNodeAsyncRouter._overlay_message_process"
     )
-    @patch(
-        "fedbiomed.node.requests._n2n_router._NodeToNodeAsyncRouter._remove_finished_task"
-    )
-    @patch(
-        "fedbiomed.node.requests._n2n_router._NodeToNodeAsyncRouter._clean_active_tasks"
-    )
-    async def test_n2n_async_router_03_run_async(
-        self, clean_active_tasks, remove_finished_task, overlay_message_process
-    ):
-        """Run async of a n2n async router"""
 
-        # prepare
-        async def dummy_task(*args, **kwargs):
-            pass
+    with pytest.raises(_Stop):
+        await async_router._clean_active_tasks()
 
-        clean_active_tasks.return_value = asyncio.create_task(dummy_task())
-        remove_finished_task.return_value = asyncio.create_task(dummy_task())
-        overlay_message_process.return_value = asyncio.create_task(dummy_task())
-
-        message = {
-            "dest_node_id": "test-node-id",
-            "overlay": b"dummy content",
-        }
-        self.async_queue_patcher.return_value.get.side_effect = [
-            message,
-            DummyException,
-        ]
-
-        # action
-        with self.assertRaises(DummyException):
-            await self.n2n_async_router._run_async()
-
-        # check
-        clean_active_tasks.assert_called_once()
-        overlay_message_process.assert_called_once()
-
-    async def test_n2n_async_router_04_submit(self):
-        """Submit message to a n2n async router"""
-        # successful
-        await self.n2n_async_router._submit("dummy_message")
-        self.async_queue_patcher.return_value.put_nowait.assert_called_once()
-        self.async_queue_patcher.return_value.put_nowait.reset_mock()
-
-        # failed
-        self.async_queue_patcher.return_value.put_nowait.side_effect = asyncio.QueueFull
-        await self.n2n_async_router._submit("dummy_messagfe")
-        self.async_queue_patcher.return_value.put_nowait.assert_called_once()
-        self.async_queue_patcher.return_value.put_nowait.reset_mock()
-
-    async def test_n2n_async_router_05_overlay_process(self):
-        """Process overlay message in n2n async router"""
-        #
-        # 1. successful call
-        #
-
-        # prepare
-        self.format_overlay_channel_patcher.return_value.format_incoming_overlay.return_value = KeyReply(
-            request_id="request",
-            dest_node_id="test-node-id",
-            node_id="test",
-            public_key=b"test",
-            secagg_id="test",
-        )
-        self.n2n_controller_patcher.return_value.handle.return_value = None
-        self.n2n_controller_patcher.return_value.final.return_value = None
-
-        msg = OverlayMessage(
-            **{
-                "node_id": "n1",
-                "dest_node_id": "test-node-id",
-                "overlay": b"dummy content",
-                "researcher_id": "r1",
-                "setup": False,
-                "salt": b"my dummy salt",
-                "nonce": b"my dummy nonce",
-            }
-        )
-        # need to initialize private variable (store current active task)
-        self.n2n_async_router._active_tasks[asyncio.current_task().get_name()] = {}
-
-        # action
-        await self.n2n_async_router._overlay_message_process(msg)
-
-        # check
-        self.format_overlay_channel_patcher.return_value.format_incoming_overlay.assert_called_once()
-        self.n2n_controller_patcher.return_value.handle.assert_called_once()
-        self.n2n_controller_patcher.return_value.final.assert_called_once()
-
-        # reset
-        self.format_overlay_channel_patcher.reset_mock()
-        self.n2n_controller_patcher.reset_mock()
-
-        #
-        # 2. bad message failure call
-        #
-
-        # prepare
-        msg2 = OverlayMessage(
-            **{
-                "node_id": "n1",
-                "dest_node_id": "incorrect node id",
-                "overlay": b"dummy content",
-                "researcher_id": "r1",
-                "setup": False,
-                "salt": b"my dummy salt",
-                "nonce": b"my dummy nonce",
-            }
-        )
-
-        # action
-        await self.n2n_async_router._overlay_message_process(msg2)
-
-        # check
-        self.format_overlay_channel_patcher.return_value.format_incoming_overlay.assert_not_called()
-        self.n2n_controller_patcher.return_value.handle.assert_not_called()
-        self.n2n_controller_patcher.return_value.final.assert_not_called()
-
-        # reset
-        self.format_overlay_channel_patcher.reset_mock()
-        self.n2n_controller_patcher.reset_mock()
-
-        #
-        # 3. cancelled handling failure call
-        #
-
-        # prepare
-        self.n2n_controller_patcher.return_value.handle.side_effect = (
-            asyncio.CancelledError
-        )
-
-        # action
-        await self.n2n_async_router._overlay_message_process(msg)
-
-        # check
-        self.format_overlay_channel_patcher.return_value.format_incoming_overlay.assert_called_once()
-        self.n2n_controller_patcher.return_value.handle.assert_called_once()
-        self.n2n_controller_patcher.return_value.final.assert_not_called()
-
-        # reset
-        self.format_overlay_channel_patcher.reset_mock()
-        self.n2n_controller_patcher.reset_mock()
-
-        #
-        # 4. other error failure call
-        #
-
-        # prepare
-        self.n2n_controller_patcher.return_value.handle.side_effect = DummyException
-
-        # action
-        await self.n2n_async_router._overlay_message_process(msg)
-
-        # check
-        self.format_overlay_channel_patcher.return_value.format_incoming_overlay.assert_called_once()
-        self.n2n_controller_patcher.return_value.handle.assert_called_once()
-        self.n2n_controller_patcher.return_value.final.assert_not_called()
-
-        # reset
-        self.format_overlay_channel_patcher.reset_mock()
-        self.n2n_controller_patcher.reset_mock()
+    late.cancel.assert_called_once()
+    recent.cancel.assert_not_called()
 
 
-class TestNodeToNodeRouter(unittest.IsolatedAsyncioTestCase, unittest.TestCase):
-    """Test for node2node router module, NodeToNodeRouter class"""
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "dest_node_id, handler, handled, final_calls",
+    [
+        (_NODE_ID, {}, True, [call("KeyReply", key="value")]),
+        (_NODE_ID, {"return_value": None}, True, [call("KeyReply")]),
+        ("other-node", {}, False, []),
+        (_NODE_ID, {"side_effect": asyncio.CancelledError}, True, []),
+        (_NODE_ID, {"side_effect": _Stop}, True, []),
+    ],
+    ids=[
+        "processed",
+        "handler returns nothing",
+        "sent to another node",
+        "cancelled",
+        "handler failed",
+    ],
+)
+async def test_overlay_message_process(
+    async_router, channel, controller, dest_node_id, handler, handled, final_calls
+):
+    """Errors are logged, not raised."""
+    controller.handle.configure_mock(**handler)
+    async_router._active_tasks[asyncio.current_task().get_name()] = {}
 
-    def setUp(self):
-        self.async_patch = patch(
-            "fedbiomed.node.requests._n2n_router.asyncio", autospec=True
-        )
-        self.thread_patch = patch(
-            "fedbiomed.node.requests._n2n_router.Thread", autospec=True
-        )
-        self.n2n_controller_patch = patch(
-            "fedbiomed.node.requests._n2n_router.NodeToNodeController", autospec=True
-        )
-        self.n2n_controller_patch.side_effect = AsyncMock()
-        # Sync mocks so the sync wrappers do not create un-awaited coroutines when
-        # `asyncio.run`/`run_coroutine_threadsafe` are mocked out.
-        self.run_async_patch = patch(
-            "fedbiomed.node.requests._n2n_router._NodeToNodeAsyncRouter._run_async",
-            new_callable=MagicMock,
-        )
-        self.submit_patch = patch(
-            "fedbiomed.node.requests._n2n_router._NodeToNodeAsyncRouter._submit",
-            new_callable=MagicMock,
-        )
-        self.format_outgoing_patch = patch(
-            "fedbiomed.node.requests._n2n_router.OverlayChannel.format_outgoing_overlay",
-            new_callable=MagicMock,
-        )
+    await async_router._overlay_message_process(_overlay_message(dest_node_id))
 
-        self.async_patcher = self.async_patch.start()
-        self.thread_patcher = self.thread_patch.start()
-        self.n2n_controller_patcher = self.n2n_controller_patch.start()
-        self.run_async_patch.start()
-        self.submit_patch.start()
-        self.format_outgoing_patch.start()
-
-        self.grpc_controller_mock = MagicMock(autospec=True)
-        self.pending_requests_mock = MagicMock(autospec=True)
-        self.controller_data_mock = MagicMock(autospec=True)
-
-        self.temp_dir = tempfile.TemporaryDirectory()
-        self.db = os.path.join(self.temp_dir.name, "test.json")
-
-        self.n2n_router = NodeToNodeRouter(
-            "test-node-id",
-            self.db,
-            self.grpc_controller_mock,
-            self.pending_requests_mock,
-            self.controller_data_mock,
-        )
-
-    def tearDown(self):
-        self.temp_dir.cleanup()
-
-        self.async_patch.stop()
-        self.thread_patch.stop()
-        self.n2n_controller_patch.stop()
-        self.run_async_patch.stop()
-        self.submit_patch.stop()
-        self.format_outgoing_patch.stop()
-
-    def test_n2n_router_01_start(self):
-        """Start a n2n router"""
-        self.n2n_router.start()
-        self.thread_patcher.return_value.start.assert_called_once()
-
-    def test_n2n_router_02_private_run(self):
-        """Call `_run()` from n2n router"""
-        # successful run
-        self.n2n_router._run()
-        self.async_patcher.run.assert_called_once()
-
-        # failed run
-        self.async_patcher.run.side_effect = DummyException
-        with self.assertRaises(DummyException):
-            self.n2n_router._run()
-
-    def test_n2n_router_03_submit(self):
-        """Submit message to a n2n router"""
-        # correct message
-        message = OverlayMessage(
-            node_id="test",
-            dest_node_id="test",
-            overlay=b"test payload",
-            researcher_id="researcher",
-            setup=False,
-            salt=b"my dummy salt",
-            nonce=b"my dummy nonce",
-        )
-
-        self.n2n_router.submit(message)
-        self.async_patcher.run_coroutine_threadsafe.assert_called_once()
-
-        # failed submission
-        self.async_patcher.run_coroutine_threadsafe.side_effect = DummyException
-        with self.assertRaises(DummyException):
-            self.n2n_router.submit(message)
-
-    def test_n2n_router_04_format_outgoing_overlay(self):
-        """Call format_outgoing_overlay of a n2n router"""
-        # correct message
-        message = InnerMessage(
-            node_id="test",
-            dest_node_id="test",
-        )
-
-        # action + test
-        self.n2n_router.format_outgoing_overlay(message, "my researcher")
-        self.async_patcher.run_coroutine_threadsafe.assert_called_once()
+    assert channel.format_incoming_overlay.called is handled
+    assert controller.handle.called is handled
+    assert controller.final.await_args_list == final_calls
 
 
-if __name__ == "__main__":  # pragma: no cover
-    unittest.main()
+def test_router_works_on_its_own_thread(channel, controller, node_db_path):
+    """The thread is a daemon: it stays idle after the test, as on a node.
+
+    Its task cleaning loop is cancelled, so it no longer calls `asyncio.sleep`, which
+    other tests patch.
+    """
+    channel.format_outgoing_overlay.return_value = (b"overlay", b"salt", b"nonce")
+    inner = InnerMessage(node_id="n1", dest_node_id="n2")
+    router = _router(NodeToNodeRouter, node_db_path)
+
+    router.start()
+    try:
+        _wait_until(lambda: router._loop is not None)
+        router.submit(_overlay_message())
+        outgoing = router.format_outgoing_overlay(inner, "r1")
+        _wait_until(lambda: controller.final.await_count)
+    finally:
+        cleaning = router._task_clean_active_tasks
+        router._loop.call_soon_threadsafe(cleaning.cancel)
+        _wait_until(cleaning.done)
+
+    assert router.node_id == _NODE_ID
+    controller.final.assert_awaited_once_with("KeyReply", key="value")
+    assert outgoing == (b"overlay", b"salt", b"nonce")
+    channel.format_outgoing_overlay.assert_awaited_once_with(inner, "r1")
+
+
+def _close_and_fail(coroutine, *args):
+    coroutine.close()
+    raise _Stop
+
+
+@pytest.mark.parametrize(
+    "method, args, loop_function",
+    [
+        ("_run", (), "run"),
+        ("submit", (_overlay_message(),), "run_coroutine_threadsafe"),
+    ],
+    ids=["running the loop", "submitting a message"],
+)
+def test_router_event_loop_failure_is_raised(
+    channel, controller, node_db_path, mocker, method, args, loop_function
+):
+    aio = mocker.patch(f"{_MODULE}.asyncio", wraps=asyncio)
+    getattr(aio, loop_function).side_effect = _close_and_fail
+    router = _router(NodeToNodeRouter, node_db_path)
+
+    with pytest.raises(_Stop):
+        getattr(router, method)(*args)

@@ -292,7 +292,7 @@ class Config(metaclass=ABCMeta):
 
             config_dir = os.path.join(self.root, CONFIG_FOLDER_NAME)
             db_path = os.path.join(
-                self.root, VAR_FOLDER_NAME, f"{DB_PREFIX}{component_id}.json"
+                self.root, VAR_FOLDER_NAME, f"{DB_PREFIX}{component_id}.sqlite"
             )
 
             self._cfg["default"]["db"] = os.path.relpath(db_path, config_dir)

@@ -7,68 +7,35 @@ import base64
 from abc import ABC, abstractmethod
 from typing import Dict, List, Union
 
-from tinydb import Query, TinyDB
-
 from fedbiomed.common.constants import (
     ErrorNumbers,
     SecaggElementTypes,
     __secagg_element_version__,
 )
-from fedbiomed.common.db import DBTable
+from fedbiomed.common.db import get_database
+from fedbiomed.common.db_entries import SecaggEntry
 from fedbiomed.common.exceptions import FedbiomedSecaggError
 from fedbiomed.common.logger import logger
-from fedbiomed.common.singleton import SingletonMeta
-from fedbiomed.common.utils import __default_version__, raise_for_version_compatibility
-
-_TableName = "SecaggManager"
-
-
-class _SecaggTableSingleton(metaclass=SingletonMeta):
-    """Imstantiate secagg table object as singleton to ensure coherent access."""
-
-    def __init__(self, db: TinyDB):
-        """Constructor of the class
-
-        Args:
-            db: tinyDB database to use
-        """
-        # don't use DB read cache to ensure coherence
-        # (eg when mixing CLI commands with a GUI session)
-        self._table = db.table(name=_TableName, cache_size=0)
-
-    @property
-    def table(self) -> DBTable:
-        """Getter for table"""
-        return self._table
+from fedbiomed.common.utils import raise_for_version_compatibility
 
 
 class BaseSecaggManager(ABC):
     """Manage a component secagg element database"""
 
+    # Tables this manager owns; the only ones it reads or writes
+    MODELS = (SecaggEntry,)
+
     def __init__(self, db_path: str):
-        """Constructor of the class
+        """Opens a component's database, creating the missing `MODELS` tables.
 
         Args:
-            db_path: path to the component's secagg database
-
-        Raises:
-            FedbiomedSecaggError: failed to access the database
+            db_path: Path of the component's database file, as in its config.
         """
-        try:
-            self._db = TinyDB(db_path)
-            self._db.table_class = DBTable
-        except Exception as e:
-            errmess = f"{ErrorNumbers.FB623.value}: failed to access the database with error: {e}"
-            logger.error(errmess)
-            raise FedbiomedSecaggError(errmess) from e
-
-        self._query = Query()
-        self._table = _SecaggTableSingleton(self._db).table
+        self._database = get_database(db_path)
+        self._database.create_tables(self.MODELS)
 
     def _get_generic(self, secagg_id: str) -> Union[dict, None]:
         """Search for data entry with given `secagg_id`
-
-        Check that there is at most one entry with this unique secagg ID.
 
         Args:
             secagg_id: secure aggregation ID key to search
@@ -76,40 +43,18 @@ class BaseSecaggManager(ABC):
         Returns:
             A dict containing all values for the secagg element for this `secagg_id` if it exists,
                 or None if no element exists for this `secagg_id`
-
-        Raises:
-            FedbiomedSecaggError: failed to query the database
-            FedbiomedSecaggError: more than one entry in database with this secagg ID
         """
-        try:
-            entries = self._table.search(
-                self._query.secagg_id.exists() & (self._query.secagg_id == secagg_id)
-            )
-        except Exception as e:
-            errmess = (
-                f'{ErrorNumbers.FB623.value}: failed searching the database table "{self._table}" '
-                f'for secagg element "{secagg_id}" with error: {e}'
-            )
-            logger.error(errmess)
-            raise FedbiomedSecaggError(errmess) from e
+        with self._database.transaction() as session:
+            entry = session.get(SecaggEntry, secagg_id)
+            element = entry.to_dict() if entry is not None else None
 
-        if len(entries) > 1:
-            errmess = (
-                f'{ErrorNumbers.FB623.value}: database table "{self._table}" is inconsistent: '
-                f"found {len(entries)} entries with unique secagg_id={secagg_id}"
-            )
-            logger.error(errmess)
-            raise FedbiomedSecaggError(errmess)
-        elif len(entries) == 1:
-            element = entries[0]
+        if element is not None:
             raise_for_version_compatibility(
-                element.get("secagg_version", __default_version__),
+                element["secagg_version"],
                 __secagg_element_version__,
                 f"{ErrorNumbers.FB625.value}: Incompatible versions  (found %s but expected %s) for "
-                f"secagg element {secagg_id} in database {self._table}",
+                f"secagg element {secagg_id} in database {SecaggEntry.__tablename__}",
             )
-        else:
-            element = None
 
         return element
 
@@ -133,9 +78,6 @@ class BaseSecaggManager(ABC):
             secagg_id: secure aggregation ID key of the entry
             parties: list of parties participating in this secagg context element
             specific: secagg data entry fields specific to this entry type
-
-        Raises:
-            FedbiomedSecaggError: failed to insert in database
         """
         self._check_existing_entry_in_db(secagg_id)
         specific.update(
@@ -147,15 +89,8 @@ class BaseSecaggManager(ABC):
             }
         )
 
-        try:
-            self._table.insert(specific)
-        except Exception as e:
-            errmess = (
-                f'{ErrorNumbers.FB623.value}: failed adding an entry in table "{self._table}" '
-                f"for secagg element={secagg_elem.name} secagg_id={secagg_id} with error: {e}"
-            )
-            logger.error(errmess)
-            raise FedbiomedSecaggError(errmess) from e
+        with self._database.transaction() as session:
+            session.add(SecaggEntry.from_dict(specific))
 
     def _check_existing_entry_in_db(self, secagg_id: str):
         """Checks if an entry with the secagg_id has already been saved in the database: if so,
@@ -169,7 +104,7 @@ class BaseSecaggManager(ABC):
         """
         if self._get_generic(secagg_id) is not None:
             errmess = (
-                f'{ErrorNumbers.FB623.value}: error adding element in table "{self._table}": '
+                f'{ErrorNumbers.FB623.value}: error adding element in table "{SecaggEntry.__tablename__}": '
                 f" an entry already exists for secagg_id={secagg_id}"
             )
             logger.error(errmess)
@@ -227,36 +162,21 @@ class BaseSecaggManager(ABC):
     ):
         """Add a new data entry in component secagg element database"""
 
-    def _remove_generic(self, secagg_id: str, component: SecaggElementTypes) -> bool:
+    def _remove_generic(self, secagg_id: str) -> bool:
         """Remove data entry for this `secagg_id` from database
 
         Args:
             secagg_id: secure aggregation ID key of the entry
-            component: type of the element
 
         Returns:
             True if an entry existed (and was removed) for this `secagg_id`,
                 False if no entry existed for this `secagg_id`
-
-        Raises:
-            FedbiomedSecaggError: failed to remove entry from the database
         """
-        # Rely on element found in database (rather than number of element removed)
-        if self._get_generic(secagg_id) is None:
-            return False
-
-        try:
-            # we could also test number of elements deleted for double check
-            self._table.remove(
-                self._query.secagg_id.exists() & (self._query.secagg_id == secagg_id)
-            )
-        except Exception as e:
-            errmess = (
-                f'{ErrorNumbers.FB623.value}: failed removing an entry from table "{self._table}" '
-                f"for secagg element {component.value} secagg_id={secagg_id} with error: {e}"
-            )
-            logger.error(errmess)
-            raise FedbiomedSecaggError(errmess) from e
+        with self._database.transaction() as session:
+            entry = session.get(SecaggEntry, secagg_id)
+            if entry is None:
+                return False
+            session.delete(entry)
 
         return True
 
@@ -346,7 +266,7 @@ class SecaggServkeyManager(BaseSecaggManager):
         self._raise_error_incompatible_requested_entry(
             element, SecaggElementTypes.SERVER_KEY, secagg_id, experiment_id, "removing"
         )
-        return self._remove_generic(secagg_id, SecaggElementTypes.SERVER_KEY)
+        return self._remove_generic(secagg_id)
 
 
 class SecaggDhManager(BaseSecaggManager):
@@ -444,4 +364,4 @@ class SecaggDhManager(BaseSecaggManager):
             experiment_id,
             "removing",
         )
-        return self._remove_generic(secagg_id, SecaggElementTypes.DIFFIE_HELLMAN)
+        return self._remove_generic(secagg_id)

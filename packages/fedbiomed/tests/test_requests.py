@@ -695,7 +695,7 @@ def mtls_requests_env():
         config_mock.root = tmp
         # Reads `mutual_authentication` as enabled.
         config_mock.getbool.return_value = True
-        db_path = os.path.join(tmp, "certs.json")
+        db_path = os.path.join(tmp, "researcher.sqlite")
         # One path for all would hide a lookup of the wrong setting.
         config_mock.getpath.side_effect = lambda section, option: {
             ("default", "db"): db_path,
@@ -753,7 +753,7 @@ def test_mtls_without_registered_node_certificate_is_registered_as_event(
     ) as security_event:
         Requests(config=mtls_requests_env.config)
 
-    # `logger` is a singleton, so the patch also records `DBTable` table access
+    # `logger` is a singleton, so the patch also records database access
     events = [
         c
         for c in security_event.call_args_list

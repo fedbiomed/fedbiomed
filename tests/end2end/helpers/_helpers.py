@@ -294,15 +294,6 @@ def create_component(
     root = os.path.join(directory, component_name)
     config = comp.initiate(root=root)
 
-    # Need to remove secagg table singleton
-    # because it was created when we import from researcher modules
-    # + may be re-created during each test
-    print("Removing _SecaggTableSingleton object")
-    from fedbiomed.common.secagg_manager import _SecaggTableSingleton
-
-    if _SecaggTableSingleton in _SecaggTableSingleton._objects:
-        del _SecaggTableSingleton._objects[_SecaggTableSingleton]
-
     # need to update configuration in parent process
     config.read()
 
