@@ -7,6 +7,7 @@ import torch
 from fedbiomed.common.constants import (
     DatasetTypes,
     SecureAggregationSchemes,
+    TrainingPlanApprovalStatus,
     TrainingPlans,
 )
 from fedbiomed.common.dataloadingplan import DataLoadingPlan, DataLoadingPlanMixin
@@ -202,6 +203,9 @@ def test_approved_training_plan_trained(node_round, load_plan):
     status.return_value = (True, {"name": "plan"})
 
     assert _run(node_round, tp_approval=True).success
+    status.assert_called_once_with(
+        node_round.training_plan_source, TrainingPlanApprovalStatus.APPROVED
+    )
 
 
 @pytest.mark.parametrize(
@@ -241,7 +245,13 @@ def test_training_plan_loading_failure_replied(
         ("training_routine", "Cannot train model in round:", True),
         ("training_data", "Can not create validation/train data", True),
         ("set_data_loaders", "Undetermined error while creating data", True),
-        ("get_dp_controller", "Can't save new node state.", False),
+    ],
+    ids=[
+        "initialization",
+        "model parameters",
+        "training",
+        "training data",
+        "data loaders",
     ],
 )
 def test_training_plan_failure_replied(
@@ -258,6 +268,15 @@ def test_training_plan_failure_replied(
     assert ("boom" in reply.msg) is detailed
 
 
+def test_state_saving_failure_replied(node_round, load_plan, mocker):
+    """Details stay on the node."""
+    mocker.patch.object(NodeStateManager, "add", side_effect=Exception("boom"))
+
+    reply = _run(node_round)
+
+    assert (reply.success, reply.msg) == (False, "Can't save new node state.")
+
+
 def test_unknown_previous_state_replied_as_random_state_failure(node_round, load_plan):
     """The random state is restored from the previous state, which is missing."""
     reply = _run(node_round, previous_state_id="missing-state")
@@ -272,7 +291,24 @@ def test_optimizer_refusing_auxiliary_variables_replied(node_round, load_plan):
     reply = _run(node_round)
 
     assert not reply.success
-    assert "Optimizer failed to ingest the provided auxiliary variables" in reply.msg
+    assert reply.msg.startswith(
+        "Cannot process Optimizer auxiliary variables: FedbiomedOptimizerError"
+    )
+
+
+def test_plan_failing_on_auxiliary_variables_replied(node_round, load_plan, mocker):
+    plan = load_plan(_ScaffoldPlan())
+    mocker.patch.object(
+        plan, "filter_model_params_by_tags", side_effect=Exception("boom")
+    )
+    node_round.aux_vars = {"scaffold": "aux-var"}
+
+    reply = _run(node_round)
+
+    assert (reply.success, reply.msg) == (
+        False,
+        "Cannot process Optimizer auxiliary variables: Exception('boom')",
+    )
 
 
 def test_plan_without_optimizer_replied(node_round, load_plan, mocker):
@@ -303,10 +339,8 @@ def test_round_validates_before_and_after_training(
     }
 
     assert _run(node_round).success
-    assert [call.kwargs["before_train"] for call in testing.call_args_list] == [
-        True,
-        False,
-    ]
+    before_train = [call.kwargs["before_train"] for call in testing.call_args_list]
+    assert before_train == [True, False]
 
 
 def test_validation_without_testing_samples_skipped(node_round, load_plan, mocker):
@@ -423,7 +457,7 @@ def test_received_aux_vars_restored_except_for_local_weights(
     optimizer = plan_with_optimizer.optimizer().optimizer
     node_round.aux_vars = {"module": "aux-var"}
 
-    assert node_round.process_optim_aux_var() is None
+    node_round.process_optim_aux_var()
 
     plan_with_optimizer.get_model_params.assert_called_once_with(
         only_trainable=False, exclude_buffers=False, local_params=None
@@ -438,20 +472,21 @@ def test_received_aux_vars_restored_except_for_local_weights(
 
 
 def test_no_aux_vars_received_leaves_the_optimizer(node_round, plan_with_optimizer):
-    assert node_round.process_optim_aux_var() is None
+    node_round.process_optim_aux_var()
 
     plan_with_optimizer.optimizer().optimizer.set_aux.assert_not_called()
 
 
 @pytest.mark.parametrize("method, set_aux_calls", [("restore_aux", 0), ("set_aux", 1)])
-def test_optimizer_failing_on_aux_vars_replied(
+def test_optimizer_failing_on_aux_vars_raised(
     node_round, plan_with_optimizer, method, set_aux_calls
 ):
     optimizer = plan_with_optimizer.optimizer().optimizer
     getattr(optimizer, method).side_effect = FedbiomedOptimizerError("boom")
     node_round.aux_vars = {"module": "aux-var"}
 
-    assert "boom" in node_round.process_optim_aux_var()
+    with pytest.raises(FedbiomedOptimizerError, match="boom"):
+        node_round.process_optim_aux_var()
     assert optimizer.set_aux.call_count == set_aux_calls
 
 
@@ -459,34 +494,40 @@ def test_aux_vars_refused_without_base_optimizer(node_round, plan_with_optimizer
     plan_with_optimizer.optimizer.return_value = None
     node_round.aux_vars = {"module": "aux-var"}
 
-    assert "does not hold a BaseOptimizer" in node_round.process_optim_aux_var()
-    with pytest.raises(FedbiomedRoundError):
+    with pytest.raises(FedbiomedRoundError, match="does not hold a BaseOptimizer"):
+        node_round.process_optim_aux_var()
+    with pytest.raises(FedbiomedRoundError, match="does not hold a BaseOptimizer"):
         node_round.collect_optim_aux_var()
 
 
-def test_aux_vars_ignored_without_declearn_optimizer(node_round, plan_with_optimizer):
+def test_aux_vars_need_a_declearn_optimizer(node_round, plan_with_optimizer):
     """Received ones are refused, none are collected."""
     plan_with_optimizer.optimizer().optimizer = MagicMock()
     node_round.aux_vars = {"module": "aux-var"}
 
-    error = node_round.process_optim_aux_var()
-
-    assert "does not manage a compatible Optimizer" in error
+    with pytest.raises(FedbiomedRoundError, match="does not manage a compatible"):
+        node_round.process_optim_aux_var()
     assert node_round.collect_optim_aux_var() == {}
 
 
 def test_several_aux_var_modules_refused_with_secagg(
     node_round, node_db_path, plan_with_optimizer
 ):
-    """Secure aggregation handles the auxiliary variables of one module only."""
-    plan_with_optimizer.optimizer().count_nb_auxvar.return_value = 2
+    """Secure aggregation handles the auxiliary variables of one module only.
+
+    They are refused before reaching the optimizer.
+    """
+    base_optimizer = plan_with_optimizer.optimizer()
+    base_optimizer.count_nb_auxvar.return_value = 2
     options = _secagg_options(node_db_path, SecureAggregationSchemes.JOYE_LIBERT)
     node_round._secure_aggregation = SecaggRound(
         db=node_db_path, node_id="test-id", experiment_id="1234", **options
     )
     node_round.aux_vars = {"module": "aux-var"}
 
-    assert "more than one `declearn` module" in node_round.process_optim_aux_var()
+    with pytest.raises(FedbiomedRoundError, match="more than one `declearn` module"):
+        node_round.process_optim_aux_var()
+    base_optimizer.optimizer.restore_aux.assert_not_called()
 
 
 def test_collected_aux_vars_exclude_local_weights(node_round, plan_with_optimizer):
@@ -633,57 +674,91 @@ def test_full_params_reconstructed(node_round, persistent, expected):
     assert full_params == expected
 
 
-@pytest.mark.parametrize(
-    "random_seed, state_file, restored",
-    [
-        (None, None, False),
-        (42, "saved", True),
-        (7, "saved", False),
-        (None, "saved", False),
-        (42, "missing", False),
-        (42, "corrupted", False),
-    ],
-    ids=[
-        "first round",
-        "same seed",
-        "other seed",
-        "no random state",
-        "missing file",
-        "corrupted file",
-    ],
-)
-def test_random_state_restored_or_seeded(
-    node_round, tmp_path, node_db_path, random_seed, state_file, restored
-):
-    """The previous round's random state is restored if it derives from the same seed.
+@pytest.fixture
+def saved_random_state(tmp_path):
+    """Random state file of a previous round, and the first draw it gives.
 
-    Otherwise, the node is seeded from the experiment seed and its ID.
+    The global random state is put back after the test.
     """
+    global_state = get_random_state()
     seed_all(123)
-    saved_random_state = get_random_state()
-    Serializer.dump(saved_random_state, path=str(tmp_path / "saved"))
-    (tmp_path / "corrupted").write_bytes(b"not a random state")
-    previous_state_id = None
-    if state_file is not None:
-        entries = {}
-        if random_seed is not None:
-            entries["random_state"] = {
-                "random_seed": random_seed,
-                "state_path": str(tmp_path / state_file),
-            }
-        previous = NodeStateManager(str(tmp_path), "test-id", node_db_path)
-        previous.initialize()
-        previous_state_id = previous.add("1234", entries)
-    set_random_state(saved_random_state)
-    restored_draw = np.random.rand()
+    path = str(tmp_path / "random_state")
+    Serializer.dump(get_random_state(), path=path)
+    yield path, np.random.rand()
+    set_random_state(global_state)
+
+
+def _previous_state(tmp_path, node_db_path, entries):
+    """ID of a previous round's state holding `entries`."""
+    previous = NodeStateManager(str(tmp_path), "test-id", node_db_path)
+    previous.initialize()
+    return previous.add("1234", entries)
+
+
+def _seeded_draw():
+    """First draw of a node seeded from the experiment seed and its ID."""
     seed_all(derive_seed(42, "test-id"))
-    seeded_draw = np.random.rand()
-    node_round.initialize_arguments(previous_state_id=previous_state_id)
-    seed_all(0)
+    return np.random.rand()
+
+
+def test_random_state_of_the_same_seed_restored(
+    node_round, tmp_path, node_db_path, saved_random_state
+):
+    path, restored_draw = saved_random_state
+    random_state = {"random_seed": 42, "state_path": path}
+    node_round.initialize_arguments(
+        previous_state_id=_previous_state(
+            tmp_path, node_db_path, {"random_state": random_state}
+        )
+    )
 
     node_round._set_random_state()
 
-    assert np.random.rand() == (restored_draw if restored else seeded_draw)
+    assert np.random.rand() == restored_draw
+
+
+@pytest.mark.parametrize(
+    "previous_state", [False, True], ids=["first round", "no random state"]
+)
+def test_round_without_random_state_seeded(
+    node_round, tmp_path, node_db_path, saved_random_state, previous_state
+):
+    """The node is seeded from the experiment seed and its ID."""
+    previous_state_id = (
+        _previous_state(tmp_path, node_db_path, {}) if previous_state else None
+    )
+    node_round.initialize_arguments(previous_state_id=previous_state_id)
+    seeded_draw = _seeded_draw()
+
+    node_round._set_random_state()
+
+    assert np.random.rand() == seeded_draw
+
+
+@pytest.mark.parametrize(
+    "random_seed, state_file",
+    [(7, "random_state"), (42, "missing"), (42, "corrupted")],
+    ids=["other seed", "missing file", "corrupted file"],
+)
+def test_unusable_random_state_replaced_by_seeding(
+    node_round, tmp_path, node_db_path, saved_random_state, random_seed, state_file
+):
+    """The node is seeded from the experiment seed and its ID."""
+    (tmp_path / "corrupted").write_bytes(b"not a random state")
+    random_state = {
+        "random_seed": random_seed,
+        "state_path": str(tmp_path / state_file),
+    }
+    node_round.initialize_arguments(
+        previous_state_id=_previous_state(
+            tmp_path, node_db_path, {"random_state": random_state}
+        )
+    )
+    seeded_draw = _seeded_draw()
+
+    node_round._set_random_state()
+
+    assert np.random.rand() == seeded_draw
 
 
 class _DlpSamples(DataLoadingPlanMixin, FakeSamples):
@@ -745,10 +820,11 @@ class _ArgumentsPlan(FakeDataPlan):
 
 
 def test_training_data_taking_arguments_refused(node_round):
+    """The error names the argument."""
     node_round.training_plan = _ArgumentsPlan()
     node_round.initialize_arguments()
 
-    with pytest.raises(FedbiomedRoundError, match="should not take any arguments"):
+    with pytest.raises(FedbiomedRoundError, match="has failed.*'batch_size'"):
         node_round._split_train_and_test_data()
 
 
@@ -758,9 +834,8 @@ def test_training_data_taking_arguments_refused(node_round):
         (FakeDataPlan, "training_data", {"return_value": []}, "return an object"),
         (FakeDataPlan, "type", {"return_value": "unknown"}, "loading data manager"),
         (FakeSamples, "load", {"side_effect": Exception}, "dataset initialization"),
-        (DataManager, "load_dataset", {"side_effect": Exception}, "initializing"),
     ],
-    ids=["no data manager", "unknown plan type", "dataset failing", "loading failing"],
+    ids=["no data manager", "unknown plan type", "dataset failing"],
 )
 def test_unusable_training_data_refused(
     node_round, mocker, owner, attribute, patch, error

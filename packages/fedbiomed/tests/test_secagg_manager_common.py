@@ -45,8 +45,10 @@ def test_add_get_remove(node_db_path, manager_class, element, context):
     assert manager.get("secagg-1", _EXPERIMENT) is None
 
 
-@pytest.mark.parametrize("manager_class, element, context", _MANAGERS)
-def test_missing_element(node_db_path, manager_class, element, context):
+@pytest.mark.parametrize(
+    "manager_class", [SecaggServkeyManager, SecaggDhManager], ids=["servkey", "dh"]
+)
+def test_missing_element(node_db_path, manager_class):
     """An unknown secagg ID is read as None and reported as not removed."""
     manager = manager_class(node_db_path)
 
