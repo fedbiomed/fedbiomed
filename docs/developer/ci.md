@@ -64,14 +64,8 @@ to run them and which matrix to use.
 
 `build-test.yml` calls `fbm-generic-test.yml` for Python unit tests, the MNIST
 E2E smoke test, one documentation build on Python 3.11, and React unit tests.
-The frontend job runs once per workflow run on Node.js 24 and `ubuntu-latest`.
-Use these commands to run the frontend checks locally.
-
-```sh
-cd packages/node-ui/ui
-yarn install --frozen-lockfile
-CI=true yarn test --watchAll=false --runInBand
-```
+On pull requests, Jest runs once the frontend tests on Node.js 24 and both on `ubuntu-latest` and `mac-latest` when files under `packages/node-ui/ui/` change. Scheduled build tests skip Jest. For local setup and commands, see the
+[frontend README](https://github.com/fedbiomed/fedbiomed/blob/develop/packages/node-ui/README.md).
 
 For a non-draft pull request targeting `develop` or `master`:
 
@@ -151,7 +145,7 @@ and configure the Python matrices with these inputs.
   default
 - `run-docs`: enable the documentation build
 - `run-unit`: enable the Python unit-test matrix
-- `run-frontend`: run the frontend unit tests once
+- `run-frontend`: run frontend unit tests once, subject to the PR file filter
 - `run-mnist`: enable the MNIST smoke test
 - `run-e2e`: enable the ordinary E2E shards
 
