@@ -1,3 +1,4 @@
+import os
 from unittest.mock import MagicMock, create_autospec
 
 import numpy as np
@@ -10,7 +11,11 @@ from fedbiomed.common.constants import (
 )
 from fedbiomed.common.dataloadingplan import DataLoadingPlan, DataLoadingPlanMixin
 from fedbiomed.common.datamanager import DataManager
-from fedbiomed.common.exceptions import FedbiomedOptimizerError, FedbiomedRoundError
+from fedbiomed.common.exceptions import (
+    FedbiomedError,
+    FedbiomedOptimizerError,
+    FedbiomedRoundError,
+)
 from fedbiomed.common.models import TorchModel
 from fedbiomed.common.optimizers import BaseOptimizer, EncryptedAuxVar, Optimizer
 from fedbiomed.common.optimizers.declearn import ScaffoldAuxVar, ScaffoldClientModule
@@ -27,6 +32,7 @@ from fedbiomed.common.utils import (
 from fedbiomed.node.history_monitor import HistoryMonitor
 from fedbiomed.node.node_state_manager import NodeStateManager
 from fedbiomed.node.round import Round
+from fedbiomed.node.secagg import SecaggRound
 from fedbiomed.node.training_plan_security_manager import TrainingPlanSecurityManager
 from testsupport import fake_training_plan
 from testsupport.fake_training_plan import FakeDataPlan, FakeModel, FakeSamples
@@ -155,30 +161,72 @@ def test_round_from_training_plan_source(node_round):
     assert _run(node_round).success
 
 
-def test_unapproved_training_plan_refused(node_round):
-    status = node_round.tp_security_manager.check_training_plan_status
-    status.return_value = (False, {"name": "plan"})
+def test_invalid_training_arguments_replied(node_round):
+    node_round.training_kwargs = {"test_ratio": 2}
+
+    reply = node_round.initialize_arguments()
+
+    assert not reply.success
+    assert "FedbiomedUserInputError" in reply.msg
+
+
+def test_unexpected_training_arguments_error_replied(node_round, mocker):
+    """Details stay on the node."""
+    mocker.patch(f"{_ROUND}.TrainingArgs", side_effect=Exception("boom"))
+
+    reply = node_round.initialize_arguments()
+
+    assert (reply.success, reply.msg) == (
+        False,
+        "Unexpected error while validating training argument. "
+        "Please contact system provider",
+    )
+
+
+@pytest.mark.parametrize(
+    "status, refusal",
+    [((False, None), "not registered"), ((False, {"name": "plan"}), "not approved")],
+    ids=["unknown", "not approved"],
+)
+def test_unapproved_training_plan_refused(node_round, status, refusal):
+    node_round.tp_security_manager.check_training_plan_status.return_value = status
 
     reply = _run(node_round, tp_approval=True)
 
     assert not reply.success
-    assert "not approved" in reply.msg
+    assert f"Training plan is {refusal}" in reply.msg
+
+
+def test_approved_training_plan_trained(node_round, load_plan):
+    status = node_round.tp_security_manager.check_training_plan_status
+    status.return_value = (True, {"name": "plan"})
+
+    assert _run(node_round, tp_approval=True).success
 
 
 @pytest.mark.parametrize(
-    "loader, error",
+    "step, error",
     [
-        ("import_class_from_spec", "Cannot instantiate training plan object."),
         (
-            "import_class_object_from_file",
+            f"{_ROUND}.utils.import_class_from_spec",
+            "Cannot instantiate training plan object.",
+        ),
+        (
+            "testsupport.fake_training_plan.FakeModel.save_code",
+            "Cannot save the training plan to a local tmp dir",
+        ),
+        (
+            f"{_ROUND}.utils.import_class_object_from_file",
             "Cannot load training plan object from file.",
         ),
     ],
+    ids=["instantiate", "save", "load back"],
 )
 def test_training_plan_loading_failure_replied(
-    node_round, load_plan, mocker, loader, error
+    node_round, load_plan, mocker, step, error
 ):
-    mocker.patch(f"{_ROUND}.utils.{loader}", side_effect=Exception("boom"))
+    """The plan is instantiated from its source, saved to a file and loaded back."""
+    mocker.patch(step, side_effect=Exception("boom"))
 
     reply = _run(node_round)
 
@@ -193,6 +241,7 @@ def test_training_plan_loading_failure_replied(
         ("training_routine", "Cannot train model in round:", True),
         ("training_data", "Can not create validation/train data", True),
         ("set_data_loaders", "Undetermined error while creating data", True),
+        ("get_dp_controller", "Can't save new node state.", False),
     ],
 )
 def test_training_plan_failure_replied(
@@ -224,6 +273,60 @@ def test_optimizer_refusing_auxiliary_variables_replied(node_round, load_plan):
 
     assert not reply.success
     assert "Optimizer failed to ingest the provided auxiliary variables" in reply.msg
+
+
+def test_plan_without_optimizer_replied(node_round, load_plan, mocker):
+    """Its auxiliary variables cannot be collected after training."""
+    mocker.patch.object(load_plan(FakeDataPlan()), "optimizer", return_value=None)
+
+    reply = _run(node_round)
+
+    assert not reply.success
+    assert reply.msg.startswith("Cannot collect Optimizer auxiliary variables")
+
+
+@pytest.mark.parametrize(
+    "error",
+    [None, FedbiomedError("boom"), Exception("boom")],
+    ids=["validated", "validation error", "unexpected error"],
+)
+def test_round_validates_before_and_after_training(
+    node_round, load_plan, mocker, error
+):
+    """A validation failure does not stop the round."""
+    plan = load_plan(FakeDataPlan())
+    testing = mocker.patch.object(plan, "testing_routine", side_effect=error)
+    node_round.training_kwargs = {
+        "test_ratio": 0.4,
+        "test_on_global_updates": True,
+        "test_on_local_updates": True,
+    }
+
+    assert _run(node_round).success
+    assert [call.kwargs["before_train"] for call in testing.call_args_list] == [
+        True,
+        False,
+    ]
+
+
+def test_validation_without_testing_samples_skipped(node_round, load_plan, mocker):
+    testing = mocker.spy(load_plan(FakeDataPlan()), "testing_routine")
+    node_round.training_kwargs = {
+        "test_ratio": 0.0,
+        "test_on_global_updates": True,
+        "test_on_local_updates": True,
+    }
+
+    assert _run(node_round).success
+    testing.assert_not_called()
+
+
+def test_testing_round_does_not_train(node_round, load_plan, mocker):
+    training = mocker.spy(load_plan(FakeDataPlan()), "training_routine")
+    node_round.training = False
+
+    assert _run(node_round).success
+    training.assert_not_called()
 
 
 def _secagg_options(node_db_path, scheme):
@@ -285,6 +388,19 @@ def test_secagg_round_encrypts_optimizer_auxiliary_variables(
     assert all(isinstance(x, int) for x in aux_var.encrypted[0])
     assert aux_var.clear_cls == [("scaffold", ScaffoldAuxVar)]
     assert len(aux_var.cleartext) == 1
+
+
+def test_secagg_context_missing_replied(node_round, node_db_path, load_plan):
+    """The researcher requests a context the node has not set up."""
+    options = _secagg_options(node_db_path, SecureAggregationSchemes.JOYE_LIBERT)
+    options["secagg_arguments"]["secagg_servkey_id"] = "unknown"
+
+    reply = _run(node_round, **options)
+
+    assert (reply.success, reply.msg) == (
+        False,
+        "Could not configure secure aggregation on node",
+    )
 
 
 @pytest.fixture
@@ -359,6 +475,20 @@ def test_aux_vars_ignored_without_declearn_optimizer(node_round, plan_with_optim
     assert node_round.collect_optim_aux_var() == {}
 
 
+def test_several_aux_var_modules_refused_with_secagg(
+    node_round, node_db_path, plan_with_optimizer
+):
+    """Secure aggregation handles the auxiliary variables of one module only."""
+    plan_with_optimizer.optimizer().count_nb_auxvar.return_value = 2
+    options = _secagg_options(node_db_path, SecureAggregationSchemes.JOYE_LIBERT)
+    node_round._secure_aggregation = SecaggRound(
+        db=node_db_path, node_id="test-id", experiment_id="1234", **options
+    )
+    node_round.aux_vars = {"module": "aux-var"}
+
+    assert "more than one `declearn` module" in node_round.process_optim_aux_var()
+
+
 def test_collected_aux_vars_exclude_local_weights(node_round, plan_with_optimizer):
     optimizer = plan_with_optimizer.optimizer().optimizer
 
@@ -415,6 +545,18 @@ def test_optimizer_state_failing_to_load_skipped(node_round, load_plan):
     plan.optimizer().load_state.side_effect = FedbiomedOptimizerError("boom")
 
     assert _run(node_round, previous_state_id=first.state_id).success
+
+
+def test_unreadable_previous_state_replied(node_round, load_plan):
+    """Details stay on the node."""
+    load_plan(_StatefulPlan())
+    first = _run(node_round)
+    state = node_round._node_state_manager.get("1234", first.state_id)
+    os.remove(state["persistent_model_weights"]["state_path"])
+
+    reply = _run(node_round, previous_state_id=first.state_id)
+
+    assert (reply.success, reply.msg) == (False, "Can't read previous node state.")
 
 
 def test_round_state_without_optimizer_state_nor_persistent_weights(
@@ -607,4 +749,25 @@ def test_training_data_taking_arguments_refused(node_round):
     node_round.initialize_arguments()
 
     with pytest.raises(FedbiomedRoundError, match="should not take any arguments"):
+        node_round._split_train_and_test_data()
+
+
+@pytest.mark.parametrize(
+    "owner, attribute, patch, error",
+    [
+        (FakeDataPlan, "training_data", {"return_value": []}, "return an object"),
+        (FakeDataPlan, "type", {"return_value": "unknown"}, "loading data manager"),
+        (FakeSamples, "load", {"side_effect": Exception}, "dataset initialization"),
+        (DataManager, "load_dataset", {"side_effect": Exception}, "initializing"),
+    ],
+    ids=["no data manager", "unknown plan type", "dataset failing", "loading failing"],
+)
+def test_unusable_training_data_refused(
+    node_round, mocker, owner, attribute, patch, error
+):
+    mocker.patch.object(owner, attribute, **patch)
+    node_round.training_plan = FakeDataPlan()
+    node_round.initialize_arguments()
+
+    with pytest.raises(FedbiomedError, match=error):
         node_round._split_train_and_test_data()
