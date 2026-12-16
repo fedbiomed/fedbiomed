@@ -4,7 +4,6 @@
 """Manages training plan approval for a node."""
 
 import hashlib
-import uuid
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 from python_minifier import minify
@@ -313,11 +312,8 @@ class TrainingPlanSecurityManager:
             "node_name": self._node_name,
             "message": "",
             "status": 0,  # HTTP status (set by default to 0, non-existing HTTP status code)
+            "training_plan_id": None,
         }
-
-        # A requested training plan is named after its ID
-        training_plan_id = "training_plan_" + str(uuid.uuid4())
-        reply.update({"training_plan_id": training_plan_id})
 
         try:
             training_plan_hash, hash_algo, _ = self._create_hash(
@@ -338,26 +334,29 @@ class TrainingPlanSecurityManager:
         try:
             # Checks and adds the training plan in one transaction
             with self._database.transaction() as session:
-                existing_status = session.scalar(
-                    select(TrainingPlanEntry.training_plan_status).where(
-                        TrainingPlanEntry.hash == training_plan_hash
+                existing = session.execute(
+                    select(
+                        TrainingPlanEntry.training_plan_id,
+                        TrainingPlanEntry.training_plan_status,
+                    ).where(TrainingPlanEntry.hash == training_plan_hash)
+                ).one_or_none()
+                if existing is None:
+                    entry = TrainingPlanEntry(
+                        description=request.description,
+                        hash=training_plan_hash,
+                        training_plan=request.training_plan,
+                        training_plan_type=TrainingPlanStatus.REQUESTED.value,
+                        training_plan_status=TrainingPlanApprovalStatus.PENDING.value,
+                        algorithm=hash_algo,
+                        date_registered=now,
+                        researcher_id=request.researcher_id,
                     )
-                )
-                if existing_status is None:
-                    session.add(
-                        TrainingPlanEntry(
-                            training_plan_id=training_plan_id,
-                            name=training_plan_id,
-                            description=request.description,
-                            hash=training_plan_hash,
-                            training_plan=request.training_plan,
-                            training_plan_type=TrainingPlanStatus.REQUESTED.value,
-                            training_plan_status=TrainingPlanApprovalStatus.PENDING.value,
-                            algorithm=hash_algo,
-                            date_registered=now,
-                            researcher_id=request.researcher_id,
-                        )
-                    )
+                    session.add(entry)
+                    # The entry is not readable once its transaction ends
+                    training_plan_id = entry.training_plan_id
+                    existing_status = None
+                else:
+                    training_plan_id, existing_status = existing
         except Exception as err:
             logger.error(f"Cannot add training plan in database due to error : {err}")
             reply.update(
@@ -368,6 +367,7 @@ class TrainingPlanSecurityManager:
             )
             return ApprovalReply(**reply)
 
+        reply.update({"training_plan_id": training_plan_id})
         if existing_status is None:
             logger.debug("Training plan successfully received by Node for approval")
         elif existing_status == TrainingPlanApprovalStatus.PENDING.value:

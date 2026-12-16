@@ -180,7 +180,7 @@ class TrainingPlanEntry(DatabaseEntry):
     training_plan_id: Mapped[str] = mapped_column(
         primary_key=True, default_factory=lambda: f"training_plan_{uuid.uuid4()}"
     )
-    name: Mapped[str] = mapped_column(unique=True)
+    name: Mapped[str] = mapped_column(unique=True, default=None)
     description: Mapped[str]
     hash: Mapped[str] = mapped_column(unique=True)
     algorithm: Mapped[str]
@@ -195,6 +195,11 @@ class TrainingPlanEntry(DatabaseEntry):
     date_last_action: Mapped[str | None] = mapped_column(default=None)
     researcher_id: Mapped[str | None] = mapped_column(default=None)
     notes: Mapped[str | None] = mapped_column(default=None)
+
+    def __post_init__(self):
+        # A plan built without a name, as a researcher's request, is named after its id
+        if self.name is None:
+            self.name = self.training_plan_id
 
 
 class NodeStateEntry(DatabaseEntry):

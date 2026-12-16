@@ -258,11 +258,12 @@ def _request_and_review(manager, action):
     ids=["pending", "approved", "rejected"],
 )
 def test_requesting_a_saved_plan_again_reports_its_status(manager, action, message):
-    _request_and_review(manager, action)
+    training_plan_id = _request_and_review(manager, action)
 
     reply = manager.reply_training_plan_approval_request(_approval_request())
 
     assert reply.get_param("success") is True
+    assert reply.get_param("training_plan_id") == training_plan_id
     assert message in reply.get_param("message")
     assert len(manager.list_training_plans(verbose=False)) == 1
 
@@ -271,6 +272,7 @@ def test_requesting_invalid_code_fails(manager, logger):
     reply = manager.reply_training_plan_approval_request(_approval_request("class A"))
 
     assert reply.get_param("success") is False
+    assert reply.get_param("training_plan_id") is None
     assert "Can not check" in reply.get_param("message")
     assert manager.list_training_plans(verbose=False) == []
 
@@ -283,6 +285,7 @@ def test_requesting_a_plan_fails_when_it_cannot_be_saved(manager, logger, mocker
     reply = manager.reply_training_plan_approval_request(_approval_request())
 
     assert reply.get_param("success") is False
+    assert reply.get_param("training_plan_id") is None
     assert "Cannot add" in reply.get_param("message")
 
 
