@@ -137,6 +137,7 @@ class TestJob(unittest.TestCase):
                         round_=1,
                         training_plan=mock_tp,
                         training_args=TrainingArgs({}, only_required=False),
+                        random_seed=42,
                         model_args=None,
                         data=self.fds,  # mocked FederatedDataset class
                         nodes_state_ids=fake_node_state_ids,
@@ -288,6 +289,7 @@ class TestJob(unittest.TestCase):
                         round_=1,
                         training_plan=mock_tp,
                         training_args=TrainingArgs({}, only_required=False),
+                        random_seed=42,
                         model_args=None,
                         data=self.fds,  # mocked FederatedDataset class
                         nodes_state_ids=fake_node_state_ids,
@@ -593,6 +595,7 @@ class TestJob(unittest.TestCase):
                 round_=1,
                 training_plan=mock_tp,
                 training_args=TrainingArgs({}, only_required=False),
+                random_seed=42,
                 model_args=None,
                 data=self.fds,  # mocked FederatedDataset class
                 nodes_state_ids=fake_node_state_ids,
@@ -775,6 +778,7 @@ class TestJob(unittest.TestCase):
                 "training": do_training,
                 "model_args": {},
                 "round": 1,
+                "random_seed": 42,
                 "training_plan": mock_tp.source(),
                 "training_plan_class": mock_tp.__class__.__name__,
                 "params": mock_tp.get_model_params.return_value,
@@ -870,6 +874,7 @@ def test_training_reply_disk_storage(tmp_path, save):
         round_=0,
         training_plan=MagicMock(),
         training_args=TrainingArgs({}, only_required=False),
+        random_seed=42,
         model_args={},
         data=MagicMock(),
         nodes_state_ids={},

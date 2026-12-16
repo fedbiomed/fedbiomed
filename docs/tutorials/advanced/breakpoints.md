@@ -66,6 +66,12 @@ Then continue and complete experiment loaded from the breakpoint :
 new_exp.run()
 ```
 
+!!! info "Breakpoints and reproducibility"
+    Loading a breakpoint also restores the experiment random seed, and each node resumes from the random state it had
+    at that round. Continuing from a breakpoint therefore gives the same results as the original run. To deliberately
+    diverge from it, set a different seed with `new_exp.set_random_seed()` before running the experiment.
+    See [Random Seed](../../user-guide/researcher/experiment.md#random-seed) for details and limitations.
+
 
 
 ## Continue from a specific breakpoint and experiment

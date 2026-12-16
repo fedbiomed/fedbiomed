@@ -6,14 +6,13 @@ from experiments.training_plans.mednist_pytorch_training_plan import (
     ImageFolderTrainingPlan,
     MedNistTrainingPlan,
 )
+from fedbiomed.researcher.aggregators.fedavg import FedAverage
+from fedbiomed.researcher.federated_workflows import Experiment
 from helpers import (
     add_dataset_to_node,
     clear_experiment_data,
     get_data_folder,
 )
-
-from fedbiomed.researcher.aggregators.fedavg import FedAverage
-from fedbiomed.researcher.federated_workflows import Experiment
 
 
 # Set up nodes and start
@@ -84,7 +83,6 @@ def test_pytorch_image_experiment_run(tags, training_plan_class, dataset_name):
         "loader_args": {
             "batch_size": 32,
         },
-        "random_seed": 42,
         "optimizer_args": {"lr": 1e-3},
         "epochs": 1,
         "dry_run": False,
@@ -102,6 +100,7 @@ def test_pytorch_image_experiment_run(tags, training_plan_class, dataset_name):
         training_plan_class=training_plan_class,
         model_args=model_args,
         training_args=training_args,
+        random_seed=42,
         round_limit=rounds,
         aggregator=FedAverage(),
     )

@@ -159,8 +159,8 @@ class TorchDataManager(FrameworkDataManager[TorchDataset]):
         """
         super().__init__(dataset, **kwargs)
 
-        # Note: managing seed to control reproducibility is now done in training plan
-        # `post_init` method.
+        # Note: managing seed to control reproducibility is done by the node's `Round`,
+        # which sets the global random state before calling the training plan's `post_init`.
         # Randomization for torch data manager & loader uses only `torch.manual_seed()`
 
         self._dataset.to_format = DataReturnFormat.TORCH

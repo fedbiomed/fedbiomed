@@ -407,7 +407,7 @@ The `tag_parameters` method currently supports two tags:
 - **`local`**: The parameter is never shared with the researcher nor included in aggregation. It remains entirely local to the node.
 - **`persistent`**: The parameter is saved locally on the node at the end of each round.
 
-Tags can be combined: a parameter tagged as both `local` and `persistent` will be kept local *and* saved across rounds, and will be restored at the start of every round. A parameter tagged as `local` only (without `persistent`) is reset to its initial value at the start of every round.
+Tags can be combined: a parameter tagged as both `local` and `persistent` will be kept local *and* saved across rounds, and will be restored at the start of every round. A parameter tagged as `local` only (without `persistent`) is initialized again by `init_model` at the start of every round.
 
 ### Defining `tag_parameters`
 
@@ -478,7 +478,7 @@ The way tagged parameters are handled is determined at the node level during eac
 **At the start of a round**, the node reconstructs the full set of model parameters before loading them into the model. Parameters received from the researcher (i.e., the aggregated global parameters) serve as the base. The node then overrides specific entries depending on their tags:
 
 - Parameters tagged as both `local` and `persistent` are restored from the values saved at the end of the previous round. If no previous round exists (i.e., the first round), they are initialized from the model's initial weights as defined in `init_model`.
-- Parameters tagged as `local` only (without `persistent`) are always reinitialized from the model's initial weights at each round, regardless of any training that may have occurred in previous rounds.
+- Parameters tagged as `local` only (without `persistent`) are always reinitialized by `init_model` at each round, regardless of any training that may have occurred in previous rounds. If their initialization is random, they take **different** values at each round, because the node's random state continues from one round to the next (see [Random Seed](./experiment.md#random-seed)).
 - All other parameters are taken as-is from the researcher-provided aggregated weights.
 
 **At the end of a round**, the node saves the current values of all parameters tagged as `persistent`. These saved values will be loaded and restored at the beginning of the next round.

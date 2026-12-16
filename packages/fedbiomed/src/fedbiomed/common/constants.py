@@ -105,9 +105,9 @@ __researcher_config_version__ = FBM_Component_Version(
 )  # researcher config file version
 __node_config_version__ = FBM_Component_Version("2.5.0")  # node config file version
 
-__node_state_version__ = FBM_Component_Version("2")  # node state version
-__breakpoints_version__ = FBM_Component_Version("4")  # breakpoints format version
-__messaging_protocol_version__ = FBM_Component_Version("8")  # format of gRPC messages.
+__node_state_version__ = FBM_Component_Version("2.1")  # node state version
+__breakpoints_version__ = FBM_Component_Version("5")  # breakpoints format version
+__messaging_protocol_version__ = FBM_Component_Version("9")  # format of gRPC messages.
 __secagg_element_version__ = FBM_Component_Version(
     "2"
 )  # format of secagg database elements

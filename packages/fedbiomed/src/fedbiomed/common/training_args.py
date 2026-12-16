@@ -357,7 +357,6 @@ class TrainingArgs:
         | fedprox_mu | set the value of mu and enable FedProx correction |
         | dp_args | arguments for Differential Privacy |
         | share_persistent_buffers | toggle whether nodes share the full state_dict (when True) or only trainable parameters (False) in a TorchTrainingPlan |
-        | random_seed | set random seed at the beginning of each round |
 
         """
         return {
@@ -428,11 +427,6 @@ class TrainingArgs:
                 "rules": [bool],
                 "required": False,
                 "default": True,
-            },
-            "random_seed": {
-                "rules": [cls.optional_type(typespec=int, argname="random_seed")],
-                "required": True,
-                "default": None,
             },
         }
 
