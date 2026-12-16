@@ -6,18 +6,13 @@ from experiments.training_plans.mnist_pytorch_training_plan import (
     MnistModelScaffoldDeclearn,
     MyTrainingPlan,
 )
-from helpers import (
-    add_dataset_to_node,
-    clear_experiment_data,
-    get_data_folder,
-)
-
 from fedbiomed.common.exceptions import (
     FedbiomedSecureAggregationError,
     FedbiomedStrategyError,
 )
 from fedbiomed.common.optimizers import Optimizer
 from fedbiomed.common.optimizers.declearn import ScaffoldServerModule
+from fedbiomed.common.secagg_manager import SecaggDhManager, SecaggServkeyManager
 from fedbiomed.researcher.aggregators.fedavg import FedAverage
 from fedbiomed.researcher.experiment import Experiment
 from fedbiomed.researcher.secagg import (
@@ -25,6 +20,11 @@ from fedbiomed.researcher.secagg import (
 )
 from fedbiomed.researcher.secagg import (
     SecureAggregationSchemes as SecAggSchemes,
+)
+from helpers import (
+    add_dataset_to_node,
+    clear_experiment_data,
+    get_data_folder,
 )
 
 
@@ -168,6 +168,22 @@ def extra_nodes_for_lom_8_nodes(federation):
         yield
 
 
+def _assert_stored_until_deleted(components, manager_class, context):
+    """Each component stores the secagg element of `context` until it is deleted."""
+
+    def stored(component):
+        manager = manager_class(component.getpath("default", "db"))
+        return manager.get(context.secagg_id, context.experiment_id)
+
+    for component in components:
+        assert stored(component)["parties"] == context.parties
+
+    context.delete()
+
+    for component in components:
+        assert stored(component) is None
+
+
 #############################################
 ### Start writing tests
 ### Nodes will stay up till end of the tests
@@ -186,8 +202,9 @@ training_args = {
 }
 
 
-def test_01_secagg_joye_libert_pytorch_experiment_basic():
-    """Tests running training mnist with basic configuration"""
+def test_01_secagg_joye_libert_pytorch_experiment_basic(setup):
+    """Tests running training mnist with basic configuration, then deleting
+    the server key context"""
     exp = Experiment(
         tags=tags,
         model_args=model_args,
@@ -200,6 +217,7 @@ def test_01_secagg_joye_libert_pytorch_experiment_basic():
     )
 
     exp.run()
+    _assert_stored_until_deleted(setup, SecaggServkeyManager, exp.secagg.servkey)
     clear_experiment_data(exp)
 
 
@@ -279,8 +297,8 @@ def test_04_secagg_pytorch_no_validation(extra_node_no_validation):
     clear_experiment_data(exp)
 
 
-def test_05_secagg_pytorch_lom():
-    """Normal secagg using LOM"""
+def test_05_secagg_pytorch_lom(setup):
+    """Normal secagg using LOM, then deleting the Diffie-Hellman context"""
 
     exp = Experiment(
         tags=tags,
@@ -294,6 +312,7 @@ def test_05_secagg_pytorch_lom():
         save_breakpoints=True,
     )
     exp.run()
+    _assert_stored_until_deleted(setup, SecaggDhManager, exp.secagg.dh)
 
     # Cleaning!
     clear_experiment_data(exp)
