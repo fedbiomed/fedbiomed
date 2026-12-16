@@ -28,7 +28,7 @@ on:
         default: false
         type: boolean
       run-frontend:
-        description: Run the frontend unit tests once
+        description: Run frontend unit tests on each selected runner
         required: false
         default: false
         type: boolean
@@ -70,7 +70,7 @@ on:
         default: false
         type: boolean
       run-frontend:
-        description: Run the frontend unit tests once
+        description: Run frontend unit tests on each selected runner
         required: false
         default: false
         type: boolean
@@ -195,35 +195,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  frontend-changes:
-    name: Check frontend changes
-    if: ${{ inputs.run-frontend && github.event_name == 'pull_request' }}
-    runs-on: ubuntu-latest
-    outputs:
-      changed: ${{ steps.diff.outputs.changed }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-
-      - name: Compare the PR merge commit with its base parent
-        id: diff
-        shell: bash
-        run: |
-          files=$(git diff --name-only HEAD^1 HEAD -- packages/node-ui/ui/)
-          if [[ -n "$files" ]]; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
-
   frontend-test:
-    name: Frontend unit tests
-    needs: frontend-changes
-    if: >-
-      ${{ !cancelled() && inputs.run-frontend &&
-          (github.event_name != 'pull_request' || needs.frontend-changes.outputs.changed == 'true') }}
+    name: Frontend unit tests (${{ matrix.os }})
+    if: ${{ inputs.run-frontend }}
     strategy:
       fail-fast: false
-    matrix:
+      matrix:
         os: ${{ fromJSON(inputs.os-list || '["ubuntu-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     defaults:

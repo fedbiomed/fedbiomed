@@ -1,0 +1,23 @@
+---
+name: Frontend Tests
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [develop, master]
+    paths:
+      - 'packages/node-ui/ui/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  run-tests:
+    if: ${{ github.event.pull_request.draft == false }}
+    uses: ./.github/workflows/fbm-generic-test.yml
+    with:
+      run-frontend: true

@@ -42,7 +42,8 @@ All workflow definitions are under `.github/workflows`.
 
 | Workflow file | Responsibility | Triggers |
 | --- | --- | --- |
-| `build-test.yml` | Python and frontend unit tests, the MNIST test, and documentation | Non-draft pull requests targeting `develop` or `master`, and Monday to Friday at 18:00 UTC |
+| `build-test.yml` | Python unit tests, the MNIST test, and documentation | Non-draft pull requests targeting `develop` or `master`, and Monday to Friday at 18:00 UTC |
+| `frontend-test.yml` | React and Redux unit tests | Non-draft pull requests targeting `develop` or `master` that change files under `packages/node-ui/ui/` |
 | `fbm-generic-test.yml` | Reusable implementation for documentation, Python and frontend unit tests, MNIST, and ordinary E2E jobs | Called by other workflows or started manually |
 | `end-to-end.yml` | Ordinary E2E testing, with optional manually supplied JSON matrices | Monday to Friday at 23:00 UTC, push to `master`, or manual |
 | `endurance-tests.yml` | Long-running endurance tests on the Python endpoints | Saturday at 09:00 UTC or manual |
@@ -63,9 +64,7 @@ to run them and which matrix to use.
 ### Build test
 
 `build-test.yml` calls `fbm-generic-test.yml` for Python unit tests, the MNIST
-E2E smoke test, one documentation build on Python 3.11, and React unit tests.
-On pull requests, Jest runs once the frontend tests on Node.js 24 and both on `ubuntu-latest` and `mac-latest` when files under `packages/node-ui/ui/` change. Scheduled build tests skip Jest. For local setup and commands, see the
-[frontend README](https://github.com/fedbiomed/fedbiomed/blob/develop/packages/node-ui/README.md).
+E2E smoke test, and one documentation build on Python 3.11.
 
 For a non-draft pull request targeting `develop` or `master`:
 
@@ -99,6 +98,14 @@ and IXI once and later jobs reuse them; a hosted runner starts empty each time.
 
 The matrix uses `fail-fast: false`, so all Python and runner combinations can
 report compatibility failures in a single workflow run.
+
+### Frontend tests
+
+`frontend-test.yml` uses the `pull_request.paths` filter to run Jest only frontend tests when
+the PR for master or develop changes files under `packages/node-ui/ui/`. It calls `fbm-generic-test.yml`
+with `run-frontend` enabled. Jest runs on Node.js 24 on both `ubuntu-latest`
+and `macos-latest`. For local commands, see the
+[frontend README](https://github.com/fedbiomed/fedbiomed/blob/develop/packages/node-ui/README.md).
 
 ### E2E testing
 
@@ -138,14 +145,14 @@ expensive for frequent development feedback.
 ## Reusable test workflow
 
 `fbm-generic-test.yml` defines the regular test jobs. Callers select jobs
-and configure the Python matrices with these inputs.
+and configure the test matrices with these inputs.
 
 - `python-versions`: JSON array of Python versions, `["3.11","3.14"]` by default
 - `os-list`: JSON array of runner labels, `["ubuntu-latest","macos-latest"]` by
   default
 - `run-docs`: enable the documentation build
 - `run-unit`: enable the Python unit-test matrix
-- `run-frontend`: run frontend unit tests once, subject to the PR file filter
+- `run-frontend`: run frontend unit tests on each selected runner
 - `run-mnist`: enable the MNIST smoke test
 - `run-e2e`: enable the ordinary E2E shards
 
@@ -189,8 +196,8 @@ pull-request ones:
 
 Both lists must be valid JSON arrays; the matrices consume them through
 `fromJSON`, so a malformed value fails the run before any job starts. An empty
-array produces no jobs for that matrix. The documentation and frontend jobs
-use fixed language versions and runners.
+array produces no jobs for that matrix. The documentation job uses a fixed Python version and runner.
+Frontend tests use Node.js 24.
 
 ## Python setup
 

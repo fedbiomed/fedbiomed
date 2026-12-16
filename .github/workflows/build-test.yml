@@ -2,7 +2,7 @@
 name: Fed-BioMed Build Test
 run-name: ${{ github.event_name == 'schedule' && 'Fed-BioMed Full Build Test' || 'Fed-BioMed Build Test' }}
 description: |
-  Python and frontend unit tests, the MNIST smoke test and one documentation
+  Python unit tests, the MNIST smoke test and one documentation
   build. Pull requests use the endpoint Python interpreters on hosted runners.
   Scheduled runs test every Python interpreter on every runner in the matrix.
 
@@ -38,5 +38,4 @@ jobs:
       os-list: ${{ github.event_name == 'schedule' && '["ubuntu-24.04","ubuntu-26.04","macos-latest","macos-m1"]' || '["ubuntu-latest","macos-latest"]' }}
       run-docs: true
       run-unit: true
-      run-frontend: ${{ github.event_name == 'pull_request' }}
       run-mnist: true
