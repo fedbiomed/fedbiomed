@@ -695,7 +695,7 @@ def mtls_requests_env():
         config_mock.root = tmp
         # Reads `mutual_authentication` as enabled.
         config_mock.getbool.return_value = True
-        db_path = os.path.join(tmp, "certs.json")
+        db_path = os.path.join(tmp, "researcher.sqlite")
         # One path for all would hide a lookup of the wrong setting.
         config_mock.getpath.side_effect = lambda section, option: {
             ("default", "db"): db_path,

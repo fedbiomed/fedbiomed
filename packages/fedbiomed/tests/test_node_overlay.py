@@ -55,7 +55,7 @@ class TestNodeRequestsChannelKeys(unittest.IsolatedAsyncioTestCase, unittest.Tes
         )
 
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.db = os.path.join(self.temp_dir.name, "test.json")
+        self.db = os.path.join(self.temp_dir.name, "node.sqlite")
 
         self.overlay_channel = OverlayChannel(
             db=self.db, node_id="test-node-id", grpc_client=self.grpc_controller_mock
@@ -213,7 +213,7 @@ class TestNodeRequestsOverlayChannel(
         )
 
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.db = os.path.join(self.temp_dir.name, "test.json")
+        self.db = os.path.join(self.temp_dir.name, "node.sqlite")
 
         self.overlay_channel = OverlayChannel(
             node_id="test-node-id", db=self.db, grpc_client=self.grpc_controller_mock
@@ -552,11 +552,11 @@ class TestNodeRequestsOverlayChannel(
 
 
 @pytest.fixture
-def overlay_channel(mocker, tmp_path):
+def overlay_channel(mocker, node_db_path):
     mocker.patch("fedbiomed.node.requests._overlay.ChannelManager", autospec=True)
     return OverlayChannel(
         node_id="node-2",
-        db=str(tmp_path / "node.db"),
+        db=node_db_path,
         grpc_client=MagicMock(spec=GrpcController),
     )
 

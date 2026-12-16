@@ -137,7 +137,7 @@ database_id = {
 
 
 @pytest.fixture
-def node_env(mocker, tmp_path):
+def node_env(mocker, tmp_path, node_db_path):
     """Node instance with transport, queue and manager dependencies patched."""
     mocker.patch(
         "fedbiomed.transport.controller.GrpcController.__init__",
@@ -173,7 +173,7 @@ def node_env(mocker, tmp_path):
     cfg["default"] = {
         "id": "test-id",
         "name": "test-name",
-        "db": str(tmp_path / "test-db.json"),
+        "db": node_db_path,
     }
     cfg["researcher"] = {"ip": "test", "port": "5151"}
     cfg["security"] = {
@@ -764,7 +764,7 @@ def test_node_task_manager_runs_the_job_and_replies(
 
 
 @pytest.fixture
-def diagnostics_env(tmp_path):
+def diagnostics_env(tmp_path, node_db_path):
     """A node configuration over a real certificate registry.
 
     Nothing is patched here: the diagnostics open the certificate database
@@ -785,7 +785,7 @@ def diagnostics_env(tmp_path):
     cfg["default"] = {
         "id": "test-id",
         "name": "test-name",
-        "db": str(tmp_path / "diagnostics-db.json"),
+        "db": node_db_path,
     }
     cfg["researcher"] = {"ip": "researcher.example.org", "port": "5151"}
     cfg["authentication"] = {"mutual_authentication": "True"}

@@ -203,9 +203,9 @@ def federation(opened_certificate_manager, registered):
         ) as register,
     ):
         db_paths.return_value = {
-            _RESEARCHER_A: "/components/researcher/var/db.json",
-            _NODE_A: "/components/node1/var/db.json",
-            _NODE_B: "/components/node2/var/db.json",
+            _RESEARCHER_A: "/components/researcher/var/db.sqlite",
+            _NODE_A: "/components/node1/var/db.sqlite",
+            _NODE_B: "/components/node2/var/db.sqlite",
         }
         certificates.return_value = [
             {**_RESEARCHER_A_ROW, "certificate": "cert-r1"},
@@ -235,7 +235,7 @@ def test_common_cli_create_magic_dev_environment(cli, federation, component, exp
     A researcher gets the node certificates; a node gets the researcher's and
     nothing else — no other node, not itself, and never a second researcher.
     """
-    federation.db_paths.return_value = {component: "/components/c/var/db.json"}
+    federation.db_paths.return_value = {component: "/components/c/var/db.sqlite"}
 
     cli._create_magic_dev_environment(_setup_args())
 
@@ -254,7 +254,7 @@ def test_common_cli_create_magic_dev_environment(cli, federation, component, exp
         else ComponentType.NODE.name
     )
     federation.opened_certificate_manager.assert_called_once_with(
-        db_path="/components/c/var/db.json", component_type=own_type
+        db_path="/components/c/var/db.sqlite", component_type=own_type
     )
 
 
@@ -322,7 +322,7 @@ def test_create_magic_dev_environment_refuses_to_leave_an_outdated_registration(
 def test_create_magic_dev_environment_prune_rebuilds_registrations(cli, federation):
     """`--prune` clears what is registered, then registers what was found."""
     federation.db_paths.return_value = {
-        _RESEARCHER_A: "/components/researcher/var/db.json"
+        _RESEARCHER_A: "/components/researcher/var/db.sqlite"
     }
     federation.registered.update(_ALL_REGISTERED)
     federation.registered[_NODE_A] = {
@@ -349,7 +349,7 @@ def test_create_magic_dev_environment_prune_drops_a_departed_component(
     Replacing a researcher used to leave the previous one registered alongside the
     new one, which a node cannot resolve.
     """
-    federation.db_paths.return_value = {_NODE_A: "/components/node1/var/db.json"}
+    federation.db_paths.return_value = {_NODE_A: "/components/node1/var/db.sqlite"}
     departed = "RESEARCHER_00000000-0000-4000-8000-000000000000"
     federation.registered[departed] = {
         "component_id": departed,
@@ -492,7 +492,7 @@ def test_create_magic_dev_environment_reports_rejected_certificate(
     Skipping a component's own kind is routine, but any other rejection means
     the certificate contradicts the component it is declared as.
     """
-    federation.db_paths.return_value = {_NODE_A: "/components/node1/var/db.json"}
+    federation.db_paths.return_value = {_NODE_A: "/components/node1/var/db.sqlite"}
     federation.register.side_effect = FedbiomedCertificateError(
         "restricted to a TLS client"
     )

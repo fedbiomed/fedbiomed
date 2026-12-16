@@ -38,7 +38,7 @@ class TestNodeToNodeAsyncRouter(unittest.IsolatedAsyncioTestCase, unittest.TestC
         self.controller_data_mock = MagicMock(autospec=True)
 
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.db = os.path.join(self.temp_dir.name, "test.json")
+        self.db = os.path.join(self.temp_dir.name, "node.sqlite")
         self.n2n_async_router = _NodeToNodeAsyncRouter(
             "test-node-id",
             self.db,
@@ -340,7 +340,7 @@ class TestNodeToNodeRouter(unittest.IsolatedAsyncioTestCase, unittest.TestCase):
         self.controller_data_mock = MagicMock(autospec=True)
 
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.db = os.path.join(self.temp_dir.name, "test.json")
+        self.db = os.path.join(self.temp_dir.name, "node.sqlite")
 
         self.n2n_router = NodeToNodeRouter(
             "test-node-id",

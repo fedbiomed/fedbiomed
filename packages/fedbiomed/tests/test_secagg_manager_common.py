@@ -26,15 +26,10 @@ _MANAGERS = [
 ]
 
 
-@pytest.fixture
-def db_path(tmp_path):
-    return str(tmp_path / "db.json")
-
-
 @pytest.mark.parametrize("manager_class, element, context", _MANAGERS)
-def test_add_get_remove(db_path, manager_class, element, context):
+def test_add_get_remove(node_db_path, manager_class, element, context):
     """An added element is read back as given until it is removed."""
-    manager = manager_class(db_path)
+    manager = manager_class(node_db_path)
 
     manager.add("secagg-1", _PARTIES, context, _EXPERIMENT)
 
@@ -51,18 +46,18 @@ def test_add_get_remove(db_path, manager_class, element, context):
 
 
 @pytest.mark.parametrize("manager_class, element, context", _MANAGERS)
-def test_missing_element(db_path, manager_class, element, context):
+def test_missing_element(node_db_path, manager_class, element, context):
     """An unknown secagg ID is read as None and reported as not removed."""
-    manager = manager_class(db_path)
+    manager = manager_class(node_db_path)
 
     assert manager.get("unknown", _EXPERIMENT) is None
     assert manager.remove("unknown", _EXPERIMENT) is False
 
 
 @pytest.mark.parametrize("manager_class, element, context", _MANAGERS)
-def test_add_existing_secagg_id(db_path, manager_class, element, context):
+def test_add_existing_secagg_id(node_db_path, manager_class, element, context):
     """An element is never replaced, whatever its parties or experiment."""
-    manager = manager_class(db_path)
+    manager = manager_class(node_db_path)
     manager.add("secagg-1", _PARTIES, context, _EXPERIMENT)
 
     with pytest.raises(FedbiomedSecaggError):
@@ -72,9 +67,9 @@ def test_add_existing_secagg_id(db_path, manager_class, element, context):
 
 
 @pytest.mark.parametrize("manager_class, element, context", _MANAGERS)
-def test_other_experiment(db_path, manager_class, element, context):
+def test_other_experiment(node_db_path, manager_class, element, context):
     """An element is neither read nor removed for another experiment."""
-    manager = manager_class(db_path)
+    manager = manager_class(node_db_path)
     manager.add("secagg-1", _PARTIES, context, _EXPERIMENT)
 
     with pytest.raises(FedbiomedSecaggError):
@@ -85,10 +80,10 @@ def test_other_experiment(db_path, manager_class, element, context):
     assert manager.get("secagg-1", _EXPERIMENT) is not None
 
 
-def test_other_element_type(db_path):
+def test_other_element_type(node_db_path):
     """An element is neither read nor removed by the manager of another element type."""
-    servkey = SecaggServkeyManager(db_path)
-    dh = SecaggDhManager(db_path)
+    servkey = SecaggServkeyManager(node_db_path)
+    dh = SecaggDhManager(node_db_path)
     servkey.add("servkey-1", _PARTIES, {"server_key": 1, "biprime": 2}, _EXPERIMENT)
     dh.add("dh-1", _PARTIES, {"node-1": b"DH_KEY_1"}, _EXPERIMENT)
 
@@ -105,10 +100,10 @@ def test_other_element_type(db_path):
     assert dh.get("dh-1", _EXPERIMENT) is not None
 
 
-def test_incompatible_version(db_path):
+def test_incompatible_version(node_db_path):
     """An element stored in an incompatible format is refused."""
-    manager = SecaggServkeyManager(db_path)
-    with get_database(db_path).transaction() as session:
+    manager = SecaggServkeyManager(node_db_path)
+    with get_database(node_db_path).transaction() as session:
         session.add(
             SecaggEntry(
                 secagg_id="secagg-1",

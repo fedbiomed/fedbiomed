@@ -12,7 +12,7 @@ from fedbiomed.node.secagg_manager import SecaggManager
 class TestSecaggManager(unittest.TestCase):
     def setUp(self) -> None:
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.db = os.path.join(self.temp_dir.name, "test.json")
+        self.db = os.path.join(self.temp_dir.name, "node.sqlite")
 
     def tearDown(self) -> None:
         self.temp_dir.cleanup()

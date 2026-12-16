@@ -268,9 +268,9 @@ def _registry(path, entries):
 
 
 @pytest.fixture
-def registry(certs, tmp_path):
+def registry(certs, researcher_db_path):
     """Registry holding the node certificate under the node's component id."""
-    return _registry(tmp_path / "registry.json", [(NODE_ID, certs["node_cert"])])
+    return _registry(researcher_db_path, [(NODE_ID, certs["node_cert"])])
 
 
 def test_component_id_resolves_registered_certificate(certs, registry):
@@ -285,16 +285,15 @@ def test_component_id_returns_none_for_unregistered_certificate(certs, registry)
 
 
 def test_component_id_refuses_a_certificate_registered_under_two_parties(
-    certs, tmp_path
+    certs, researcher_db_path
 ):
     """One certificate under two component ids authenticates neither of them.
 
     Registration refuses to create this, so the rows are written directly: that
     is the only way to reach the state.
     """
-    db_path = str(tmp_path / "ambiguous.json")
-    ambiguous = TrustedCertificateBundle(db_path)
-    with get_database(db_path).transaction() as session:
+    ambiguous = TrustedCertificateBundle(researcher_db_path)
+    with get_database(researcher_db_path).transaction() as session:
         for component_id in (OTHER_NODE_ID, NODE_ID):
             session.add(
                 CertificateEntry(
@@ -312,13 +311,13 @@ def test_component_id_refuses_a_certificate_registered_under_two_parties(
 
 
 def test_component_id_picks_up_a_registration_without_restart(
-    certs, tmp_path, registry
+    certs, researcher_db_path, registry
 ):
     """A certificate registered after first use resolves on the next call."""
     assert registry.component_id(certs["other_node_cert"]) is None
 
     manager = CertificateManager(
-        db_path=registry._db_path, component_type=ComponentType.RESEARCHER.name
+        db_path=researcher_db_path, component_type=ComponentType.RESEARCHER.name
     )
     manager.register(
         certificate=certs["other_node_cert"].decode("utf-8"),
@@ -336,7 +335,7 @@ async def test_verify_peer_identity_skips_without_client_certificate(registry):
 
 @pytest.mark.asyncio
 async def test_verify_peer_identity_prefers_registry_over_certificate_subject(
-    certs, tmp_path
+    certs, researcher_db_path
 ):
     """The registered component id is authoritative, not the certificate `CN=` field.
 
@@ -345,7 +344,7 @@ async def test_verify_peer_identity_prefers_registry_over_certificate_subject(
     is the one in the registry.
     """
     aliased = _registry(
-        tmp_path / "aliased.json", [(OTHER_NODE_ID, certs["unidentified_cert"])]
+        researcher_db_path, [(OTHER_NODE_ID, certs["unidentified_cert"])]
     )
     context = _context_with_cert(certs["unidentified_cert"])
     context.abort = AsyncMock(side_effect=_Aborted)
@@ -369,12 +368,14 @@ async def _refusal(context, identities):
 
 
 @pytest.mark.asyncio
-async def test_refusal_distinguishes_an_unregistered_certificate(certs, tmp_path):
+async def test_refusal_distinguishes_an_unregistered_certificate(
+    certs, researcher_db_path
+):
     """A readable registry the certificate is absent from says exactly that."""
     context = _context_with_cert(certs["node_cert"])
     context.abort = AsyncMock(side_effect=_Aborted)
 
-    fields = await _refusal(context, _registry(tmp_path / "empty.json", []))
+    fields = await _refusal(context, _registry(researcher_db_path, []))
 
     assert fields["reason"] == "certificate_not_registered"
     assert "not registered" in fields["detail"]
@@ -724,13 +725,15 @@ async def test_feedback_proceeds_when_identity_matches(certs, registry):
 
 
 @pytest.mark.asyncio
-async def test_unregistered_certificate_is_refused_on_every_rpc(certs, tmp_path):
+async def test_unregistered_certificate_is_refused_on_every_rpc(
+    certs, researcher_db_path
+):
     """A certificate trusted at handshake but absent from the registry is refused.
 
     Covers the window after `certificate delete`, where the running trust bundle
     and the registry disagree.
     """
-    empty = _registry(tmp_path / "empty.json", [])
+    empty = _registry(researcher_db_path, [])
     servicer, _, _ = _servicer_with_agent(empty)
     context = _context_with_cert(certs["node_cert"])
     context.abort = AsyncMock(side_effect=_Aborted)

@@ -342,9 +342,9 @@ def test_writer_waits_for_another_writer_instead_of_failing(db_path, database):
 
 
 def test_get_database_returns_one_instance_per_file(tmp_path):
-    first = get_database(str(tmp_path / "a.json"))
-    assert get_database(str(tmp_path / "a.json")) is first
-    assert get_database(str(tmp_path / "b.json")) is not first
+    first = get_database(str(tmp_path / "a.sqlite"))
+    assert get_database(str(tmp_path / "a.sqlite")) is first
+    assert get_database(str(tmp_path / "b.sqlite")) is not first
 
 
 def test_get_database_uses_sqlite_file_next_to_db_path(tmp_path):

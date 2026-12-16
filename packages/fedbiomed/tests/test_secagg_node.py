@@ -22,7 +22,7 @@ from fedbiomed.transport.controller import GrpcController
 class SecaggTestCase(unittest.TestCase):
     def setUp(self) -> None:
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.db = os.path.join(self.temp_dir.name, "test.json")
+        self.db = os.path.join(self.temp_dir.name, "node.sqlite")
 
         unittest.mock.MagicMock.tmp_dir = unittest.mock.PropertyMock(
             return_value=self.temp_dir

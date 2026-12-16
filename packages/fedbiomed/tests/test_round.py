@@ -121,7 +121,7 @@ class TestRound(unittest.TestCase):
         logger.setLevel("ERROR")
 
         self.temp_dir = tempfile.TemporaryDirectory()
-        self.db = os.path.join(self.temp_dir.name, "test-db.json")
+        self.db = os.path.join(self.temp_dir.name, "node.sqlite")
         self.root = os.path.join(self.temp_dir.name, "tests")
         self.state_file_path = os.path.join(self.temp_dir.name, "node-state-file")
         self.state_manager_mock.return_value.generate_folder_and_create_file_name.return_value = self.state_file_path
