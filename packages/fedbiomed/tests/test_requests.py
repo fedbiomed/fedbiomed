@@ -753,7 +753,7 @@ def test_mtls_without_registered_node_certificate_is_registered_as_event(
     ) as security_event:
         Requests(config=mtls_requests_env.config)
 
-    # `logger` is a singleton, so the patch also records `DBTable` table access
+    # `logger` is a singleton, so the patch also records database access
     events = [
         c
         for c in security_event.call_args_list

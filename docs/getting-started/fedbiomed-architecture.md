@@ -12,7 +12,7 @@ Fed-BioMed has two components ensuring the correct execution of collaborative le
 
 In Fed-BioMed, `Node` provides 2 main functionalities: 
 
- - `Node` stores datasets, upon which the Federated Learning Model will be trained and Federated Analytics will be performed. Datasets paths towards files and folders in a [TinyDB](https://tinydb.readthedocs.io/en/latest/) database, as well as other metadata such as datatype, data shape, ... .
+ - `Node` stores datasets, upon which the Federated Learning Model will be trained and Federated Analytics will be performed. Datasets paths towards files and folders in a [SQLite](https://www.sqlite.org/) database, as well as other metadata such as datatype, data shape, ... .
  - `Node` trains a model upon a `TrainRequest` (sent by `Researcher`), and send it back to the `Researcher` once training is completed.
  
 `Node` is a client that is responsible for sending replies in response to Researcher requests. Since `Node` is not a 
