@@ -3,23 +3,17 @@
 
 import pytest
 from fedbiomed_node_api.constants import UserRequestStatus, UserRoleType
-from fedbiomed_node_api.helpers.auth_helpers import set_password_hash
 
 
 @pytest.fixture
-def pending_request(services, registration_form):
+def pending_request(users, registration_form):
     """Seed a new registration request for an admin route test."""
-    record = {
-        "request_id": "request_test",
-        "request_status": UserRequestStatus.NEW,
-        "user_email": registration_form["email"],
-        "user_name": registration_form["name"],
-        "user_surname": registration_form["surname"],
-        "user_role": UserRoleType.USER,
-        "password_hash": set_password_hash(registration_form["password"]),
-    }
-    services["user_database"].table("Requests").insert(record)
-    return record
+    return users.add_request(
+        registration_form["email"],
+        registration_form["password"],
+        registration_form["name"],
+        registration_form["surname"],
+    )
 
 
 def test_admin_creates_user(client, admin_headers, registration_form):
@@ -139,6 +133,22 @@ def test_admin_approves_registration_request(client, admin_headers, pending_requ
     user = response.json["result"]
     assert user["user_id"]
     assert user["user_email"] == pending_request["user_email"]
+
+
+def test_approval_refuses_email_with_account(
+    client, admin_headers, users, pending_request
+):
+    users.add_user(pending_request["user_email"], "Other123", "Other", "User")
+
+    response = client.post(
+        "/api/admin/requests/approve",
+        json={"request_id": pending_request["request_id"]},
+        headers=admin_headers,
+    )
+
+    assert response.status_code == 409
+    assert response.json["message"] == "Email already present."
+    assert users.get_request(pending_request["request_id"])
 
 
 def test_admin_rejects_registration_request(client, admin_headers, pending_request):

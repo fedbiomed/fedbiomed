@@ -100,12 +100,6 @@ class Config(dict):
             "etc",
             self.node_config.get("default", "db"),
         )
-        # Set GUI_PATH based on given node id
-        self.configuration["GUI_DB_PATH"] = os.path.join(
-            self.configuration["NODE_FEDBIOMED_ROOT"],
-            "var",
-            "gui_db_" + self.configuration["ID"] + ".json",
-        )
 
         # Enable debug mode
         self.configuration["DEBUG"] = os.getenv("FBM_DEBUG", "False").lower() in (

@@ -82,8 +82,7 @@ def test_password_change_updates_login(client, normal_user, users):
     login = "/api/auth/token/login"
     response = client.post(login, json={"email": email, "password": "TestPass123"})
     assert response.status_code == 200
-    account = users.get(lambda user: user["user_id"] == normal_user["user_id"])
-    assert account["last_login"]
+    assert users.get_user(normal_user["user_id"])["last_login"]
     token = response.json["result"]["access_token"]
     updated = client.post(
         "/api/update-password",
