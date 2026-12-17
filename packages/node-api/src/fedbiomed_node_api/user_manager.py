@@ -11,7 +11,6 @@ from fedbiomed.common.logger import logger
 from fedbiomed.node.db_entries import utc_iso
 from sqlalchemy import select
 
-from .constants import UserRequestStatus, UserRoleType
 from .db_entries import UserEntry, UserRequestEntry
 
 
@@ -55,12 +54,14 @@ class UserManager:
             password_hash=self._hash(password),
             user_name="System",
             user_surname="Admin",
-            user_role=UserRoleType.ADMIN.value,
+            user_role=UserEntry.Role.ADMIN.value,
             creation_date=utc_iso(),
         )
         with self._database.transaction() as session:
             has_admin = session.scalars(
-                select(UserEntry).where(UserEntry.user_role == UserRoleType.ADMIN.value)
+                select(UserEntry).where(
+                    UserEntry.user_role == UserEntry.Role.ADMIN.value
+                )
             ).first()
             if has_admin is None:
                 session.add(admin)
@@ -104,7 +105,7 @@ class UserManager:
             password_hash=self._hash(password),
             user_name=name,
             user_surname=surname,
-            user_role=UserRoleType.USER.value,
+            user_role=UserEntry.Role.USER.value,
             creation_date=utc_iso(),
         )
         with self._database.transaction() as session:
@@ -131,7 +132,7 @@ class UserManager:
             return self._shown(user)
 
     def set_role(self, user_id: str, role: int) -> Optional[Dict[str, Any]]:
-        """Changes an account's role (a `UserRoleType` value); returns it, or None."""
+        """Changes an account's role (a `UserEntry.Role` value); returns it, or None."""
         with self._database.transaction() as session:
             user = session.get(UserEntry, user_id)
             if user is None:
@@ -154,8 +155,8 @@ class UserManager:
             password_hash=self._hash(password),
             user_name=name,
             user_surname=surname,
-            user_role=UserRoleType.USER.value,
-            request_status=UserRequestStatus.NEW.value,
+            user_role=UserEntry.Role.USER.value,
+            request_status=UserRequestEntry.Status.NEW.value,
             creation_date=utc_iso(),
         )
         with self._database.transaction() as session:
@@ -199,5 +200,5 @@ class UserManager:
             request = session.get(UserRequestEntry, request_id)
             if request is None:
                 return None
-            request.request_status = UserRequestStatus.REJECTED.value
+            request.request_status = UserRequestEntry.Status.REJECTED.value
             return self._shown(request)

@@ -1,6 +1,8 @@
 import jsonschema
 from jsonschema import Draft7Validator, validators
 
+from .db_entries import UserEntry
+
 # Constant validators settings
 datasetName = {
     "type": "string",
@@ -682,7 +684,7 @@ class ValidateUserChangeRoleRequest(Validator):
                 },
                 "role": {
                     "type": "integer",
-                    "enum": [1, 2],
+                    "enum": UserEntry.Role.list(),
                     "errorMessages": {"enum": "Invalid role"},
                 },
             },

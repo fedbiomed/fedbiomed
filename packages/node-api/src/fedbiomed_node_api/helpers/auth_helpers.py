@@ -1,41 +1,16 @@
 import re
 from functools import wraps
-from hashlib import sha512
 
 from flask_jwt_extended import (
     get_jwt,
     verify_jwt_in_request,
 )
 
-from ..constants import UserRoleType
+from ..db_entries import UserEntry
 from ..services import service_proxy
 from ..utils import error
 
 user_manager = service_proxy("user_manager")
-
-
-def set_password_hash(password: str) -> str:
-    """Method for setting password hash
-    Args:
-
-        password (str): Password of the user
-    """
-    return sha512(password.encode("utf-8")).hexdigest()
-
-
-def check_password_hash(password: str, user_password_hash: str) -> bool:
-    """Method used to compare password hashes.
-        Used to verify the user password
-    Args:
-
-        password (str): Password to compare against the user password hash
-        user_password_hash (str): User password hash
-    Returns:
-        True if the password hash matches the user password one
-        False otherwise
-    """
-    password_hash = sha512(password.encode("utf-8"))
-    return password_hash.hexdigest() == user_password_hash
 
 
 def check_mail_format(user_mail: str) -> bool:
@@ -74,8 +49,8 @@ def admin_required(func):
             return error("Can not check user role. Please contact system provider"), 400
 
         if (
-            claims["role"] == UserRoleType.ADMIN
-            and user_from_db["user_role"] == UserRoleType.ADMIN
+            claims["role"] == UserEntry.Role.ADMIN
+            and user_from_db["user_role"] == UserEntry.Role.ADMIN
         ):
             return func(*args, **kwargs)
         else:

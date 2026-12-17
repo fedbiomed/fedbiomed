@@ -9,7 +9,6 @@ from urllib.error import ContentTooShortError, HTTPError, URLError
 from urllib.request import urlretrieve
 
 from fedbiomed.common.constants import ErrorNumbers
-from fedbiomed.common.db import TinyDBConnector
 from fedbiomed.common.exceptions import FedbiomedDatasetManagerError
 from fedbiomed.common.logger import logger
 from fedbiomed.node.config import NodeComponent
@@ -109,7 +108,7 @@ class MedNISTDataset(DatasetManager):
             random_seed: _description_. Defaults to None.
         """
 
-        super().__init__(path=db)
+        super().__init__(db_path=db)
 
         self._random_seed: int = random_seed
         self._folder_path: str = folder_path
@@ -300,7 +299,6 @@ if __name__ == "__main__":
         except FedbiomedDatasetManagerError as e:
             errors_coll.append((_name, e))
         config_files.append(config)
-        TinyDBConnector._instance = None  # reset singleton for next node
 
     if errors_coll:
         print("Cannot generate dataset because a dataset has been peviously created.")

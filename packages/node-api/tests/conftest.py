@@ -15,7 +15,7 @@ from fedbiomed.node.node_pm import NodeProcessManager
 from fedbiomed_node_api import application
 from fedbiomed_node_api import services as api_services
 from fedbiomed_node_api.config import Config
-from fedbiomed_node_api.constants import UserRoleType
+from fedbiomed_node_api.db_entries import UserEntry
 from flask_jwt_extended import create_access_token, create_refresh_token
 
 
@@ -159,7 +159,7 @@ def users(services):
 @pytest.fixture
 def admin_user(users):
     return next(
-        user for user in users.list_users() if user["user_role"] == UserRoleType.ADMIN
+        user for user in users.list_users() if user["user_role"] == UserEntry.Role.ADMIN
     )
 
 

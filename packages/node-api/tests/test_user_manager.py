@@ -1,6 +1,6 @@
 import pytest
 from fedbiomed.common.exceptions import FedbiomedError
-from fedbiomed_node_api.constants import UserRequestStatus, UserRoleType
+from fedbiomed_node_api.db_entries import UserEntry, UserRequestEntry
 from fedbiomed_node_api.user_manager import UserManager
 
 
@@ -25,13 +25,13 @@ def test_default_admin_is_added_once(manager):
 
     [admin] = manager.list_users()
     assert admin["user_email"] == "admin@example.org"
-    assert admin["user_role"] == UserRoleType.ADMIN.value
+    assert admin["user_role"] == UserEntry.Role.ADMIN.value
     assert manager.check_password("admin@example.org", "Admin123")
 
 
 def test_added_user_has_user_role_and_dates(manager, user):
     assert user["user_id"].startswith("user_")
-    assert user["user_role"] == UserRoleType.USER.value
+    assert user["user_role"] == UserEntry.Role.USER.value
     assert user["creation_date"].endswith("Z")
     assert manager.get_user(user["user_id"]) == user
 
@@ -45,7 +45,7 @@ def test_password_hash_is_never_returned(manager, user, user_request):
         manager.get_user_by_email(user["user_email"]),
         manager.check_password(user["user_email"], "Pass1234"),
         manager.set_password(user["user_id"], "New12345"),
-        manager.set_role(user["user_id"], UserRoleType.ADMIN.value),
+        manager.set_role(user["user_id"], UserEntry.Role.ADMIN.value),
         manager.get_request(user_request["request_id"]),
         manager.reject_request(user_request["request_id"]),
         *manager.list_users(),
@@ -76,10 +76,10 @@ def test_set_password_replaces_the_password(manager, user):
 
 
 def test_set_role(manager, user):
-    changed = manager.set_role(user["user_id"], UserRoleType.ADMIN.value)
+    changed = manager.set_role(user["user_id"], UserEntry.Role.ADMIN.value)
 
-    assert changed["user_role"] == UserRoleType.ADMIN.value
-    assert manager.get_user(user["user_id"])["user_role"] == UserRoleType.ADMIN.value
+    assert changed["user_role"] == UserEntry.Role.ADMIN.value
+    assert manager.get_user(user["user_id"])["user_role"] == UserEntry.Role.ADMIN.value
 
 
 def test_record_login(manager, user):
@@ -100,7 +100,7 @@ def test_remove_user(manager, user):
         lambda manager: manager.get_user_by_email("missing@example.org"),
         lambda manager: manager.remove_user("missing"),
         lambda manager: manager.set_password("missing", "New12345"),
-        lambda manager: manager.set_role("missing", UserRoleType.ADMIN.value),
+        lambda manager: manager.set_role("missing", UserEntry.Role.ADMIN.value),
         lambda manager: manager.get_request("missing"),
         lambda manager: manager.approve_request("missing"),
         lambda manager: manager.reject_request("missing"),
@@ -123,8 +123,8 @@ def test_email_names_one_account(manager, user):
 
 def test_added_request_is_new(manager, user_request):
     assert user_request["request_id"].startswith("request_")
-    assert user_request["request_status"] == UserRequestStatus.NEW.value
-    assert user_request["user_role"] == UserRoleType.USER.value
+    assert user_request["request_status"] == UserRequestEntry.Status.NEW.value
+    assert user_request["user_role"] == UserEntry.Role.USER.value
     assert manager.list_requests() == [user_request]
 
 
@@ -152,5 +152,5 @@ def test_approval_of_email_with_account_changes_nothing(manager, user_request):
 def test_reject_request(manager, user_request):
     rejected = manager.reject_request(user_request["request_id"])
 
-    assert rejected["request_status"] == UserRequestStatus.REJECTED.value
+    assert rejected["request_status"] == UserRequestEntry.Status.REJECTED.value
     assert manager.list_requests() == [rejected]
