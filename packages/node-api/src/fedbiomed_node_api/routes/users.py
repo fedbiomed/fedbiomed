@@ -1,15 +1,10 @@
 import secrets
 import string
-import uuid
-from datetime import datetime
 
 from flask import request
 from flask_jwt_extended import get_jwt
-from tinydb import Query, where
 
-from ..constants import UserRequestStatus, UserRoleType
-from ..db import user_requests_table, user_table
-from ..helpers.auth_helpers import admin_required, set_password_hash
+from ..helpers.auth_helpers import admin_required
 from ..middlewares import middleware
 from ..middlewares.auth_validation import validate_email_register, validate_password
 from ..schemas import (
@@ -18,10 +13,11 @@ from ..schemas import (
     ValidateUserFormRequest,
     ValidateUserRemoveRequest,
 )
+from ..services import service_proxy
 from ..utils import error, response, validate_request_data
 from .api import api
 
-query = Query()
+user_manager = service_proxy("user_manager")
 
 
 @api.route("/admin/users/list", methods=["GET"])
@@ -47,7 +43,7 @@ def list_users():
     """
 
     try:
-        users = user_table.all()
+        users = user_manager.list_users()
     except Exception as e:
         return error(f"Error while getting users {e}"), 400
 
@@ -94,35 +90,11 @@ def create_user():
         return error("Password confirmation does not match to the password"), 400
 
     try:
-        # Create unique id for the request
-        user_id = "user_" + str(uuid.uuid4())
-        user_table.insert(
-            {
-                "user_name": name,
-                "user_surname": surname,
-                "user_email": email,
-                "password_hash": set_password_hash(password),
-                "user_role": UserRoleType.USER,
-                "creation_date": datetime.now().isoformat(),
-                "user_id": user_id,
-            }
-        )
+        user = user_manager.add_user(email, password, name, surname)
     except Exception as e:
         return error(str(e)), 400
 
-    try:
-        res = user_table.get(query.user_id == user_id)
-    except Exception as e:
-        return error(
-            f"Error while validating user removal status. User might be removed but this "
-            f"status is not validated by the API. Please check user list to make sure it is deleted. "
-            f"Error {e}"
-        ), 400
-
-    if res:
-        return response(res, "User has been successfully registered!"), 201
-    else:
-        return error("Unexpected error, please try again later"), 400
+    return response(user, "User has been successfully registered!"), 201
 
 
 @api.route("/admin/users/remove", methods=["DELETE"])
@@ -157,27 +129,11 @@ def remove_user():
         return error("Cannot remove your own account."), 400
 
     try:
-        user_table.remove(where("user_id") == user_id)
+        user_manager.remove_user(user_id)
     except Exception as e:
         return error(str(e)), 400
 
-    try:
-        res = user_table.get(query.user_id == user_id)
-    except Exception as e:
-        return error(
-            f"Error while validating user removal status. User might be removed but this "
-            f"status is not validated by the API. Please check user list to make sure it is deleted. "
-            f"Error {e}"
-        ), 400
-
-    if not res:
-        return response(
-            {"user_id": user_id}, "User has been successfully deleted!"
-        ), 200
-    else:
-        return error(
-            "User is not removed. Please try again or contact to system manager."
-        ), 400
+    return response({"user_id": user_id}, "User has been successfully deleted!"), 200
 
 
 @api.route("/admin/users/reset-password", methods=["PATCH"])
@@ -214,17 +170,13 @@ def reset_user_password():
     # Auto generated password
     alphabet = string.ascii_letters + string.digits
     password = "".join(secrets.choice(alphabet) for _ in range(12))
-    password_hash = set_password_hash(password)
 
     try:
-        res = user_table.update(
-            {"password_hash": password_hash}, query.user_id == user_id
-        )
+        user = user_manager.set_password(user_id, password)
     except Exception as e:
         return error(str(e)), 400
 
-    if res:
-        user = user_table.get(query.user_id == user_id)
+    if user:
         return response(
             {"password": password, "email": user["user_email"]},
             "User password has been successfully updated.",
@@ -265,12 +217,11 @@ def change_user_role():
         return error("You can not change your own role"), 400
 
     try:
-        res = user_table.update({"user_role": role}, query.user_id == user_id)
+        user = user_manager.set_role(user_id, role)
     except Exception as e:
         return error(str(e)), 400
 
-    if res:
-        user = user_table.get(query.user_id == user_id)
+    if user:
         return response(
             {"role": role, "email": user["user_email"]},
             "User role has been successfully changed",
@@ -308,7 +259,7 @@ def list_requests():
     #     res = user_requests_table.search(query.name.search(search + '+') | query.description.search(search + '+'))
     # else:
     try:
-        res = user_requests_table.all()
+        res = user_manager.list_requests()
     except Exception as e:
         return error(str(e)), 400
 
@@ -331,6 +282,10 @@ def approve_user_request():
             result  : null
             message : Message about error. Can be validation error or
                       error from TinyDB
+        409:
+            success : Boolean error status (False)
+            result  : null
+            message : Message about error, when the email already has an account
         201:
             success : Boolean value indicates that the request is success
             result  : null
@@ -339,25 +294,16 @@ def approve_user_request():
 
     try:
         request_id = request.json["request_id"]
-        user_request = user_requests_table.get(query.request_id == request_id)
+        user_request = user_manager.get_request(request_id)
         if not user_request:
             return error(f"Request with id {request_id} not found"), 400
-        user_id = "user_" + str(uuid.uuid4())
-        user_table.insert(
-            {
-                "user_name": user_request["user_name"],
-                "user_surname": user_request["user_surname"],
-                "user_email": user_request["user_email"],
-                "password_hash": user_request["password_hash"],
-                "user_role": user_request["user_role"],
-                "creation_date": datetime.utcnow().ctime(),
-                "user_id": user_id,
-            }
-        )
-        res = user_table.get(query.user_id == user_id)
-        user_requests_table.remove(query.request_id == request_id)
+        if user_manager.get_user_by_email(user_request["user_email"]):
+            return error("Email already present."), 409
+        user = user_manager.approve_request(request_id)
+        if not user:
+            return error(f"Request with id {request_id} not found"), 400
         return response(
-            {"user_id": res["user_id"], "user_email": res["user_email"]},
+            {"user_id": user["user_id"], "user_email": user["user_email"]},
             "Request successfully approved",
         ), 201
     except Exception as e:
@@ -386,15 +332,10 @@ def reject_user_request():
     """
     try:
         request_id = request.json["request_id"]
-        user_request = user_requests_table.get(query.request_id == request_id)
+        user_request = user_manager.reject_request(request_id)
         if not user_request:
             return error(f"Request with id {request_id} not found"), 400
-        user_requests_table.update(
-            {"request_status": UserRequestStatus.REJECTED},
-            query.request_id == request_id,
-        )
-        res = user_requests_table.get(query.request_id == request_id)
-        return response(res), 200
+        return response(user_request), 200
     except Exception as e:
         return error(str(e)), 400
 

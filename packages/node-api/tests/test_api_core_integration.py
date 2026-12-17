@@ -172,11 +172,11 @@ def test_node_apps_keep_services_local(app, node_app_factory):
     first_services = app.extensions["node_api_services"]
     other_services = other.extensions["node_api_services"]
 
-    first_users = first_services["user_database"].table("Users")
-    first_users.insert({"user_email": "first-only@example.org"})
+    first_users = first_services["user_manager"]
+    first_users.add_user("first-only@example.org", "Test1234", "First", "Only")
     first_services["repository_file_sizes"]["sample.csv"] = 12
 
     assert app.config["ID"] != other.config["ID"]
-    assert len(first_users) == 2
-    assert len(other_services["user_database"].table("Users")) == 1
+    assert len(first_users.list_users()) == 2
+    assert len(other_services["user_manager"].list_users()) == 1
     assert not other_services["repository_file_sizes"]
