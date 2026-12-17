@@ -5,7 +5,7 @@
 
 import pytest
 from fedbiomed.node.dataset_manager import DatasetManager
-from fedbiomed_node_api.constants import UserRequestStatus
+from fedbiomed_node_api.db_entries import UserRequestEntry
 
 
 @pytest.fixture
@@ -143,7 +143,7 @@ def test_registration_review_controls_login(
     else:
         [request] = pending
         assert request["request_id"] == request_id
-        assert request["request_status"] == UserRequestStatus.REJECTED
+        assert request["request_status"] == UserRequestEntry.Status.REJECTED
 
     login = client.post(
         "/api/auth/token/login",

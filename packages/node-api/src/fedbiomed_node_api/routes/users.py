@@ -34,7 +34,7 @@ def list_users():
             success  : Boolean error status (False)
             result  : null
             message : Message about error. Can be validation error or
-                      error from TinyDBt
+                      error from the database
         200:
             success: Boolean value indicates that the request is success
             result: List of user objects
@@ -68,7 +68,7 @@ def create_user():
             error   : Boolean error status (False)
             result  : null
             message : Message about error. Can be validation error or
-                      error from TinyDB
+                      error from the database
         409:
             success : Boolean error status (False)
             result  : null
@@ -112,7 +112,7 @@ def remove_user():
             error   : Boolean error status (False)
             result  : null
             message : Message about error. Can be validation error or
-                      error from TinyDB
+                      error from the database
         200:
             success : Boolean value indicates that the request is success
             result  : null
@@ -151,7 +151,7 @@ def reset_user_password():
             error   : Boolean error status (False)
             result  : null
             message : Message about error. Can be validation error or
-                      error from TinyDB
+                      error from the database
         200:
             success : Boolean value indicates that the request is success
             result  : null
@@ -200,7 +200,7 @@ def change_user_role():
             error   : Boolean error status (False)
             result  : null
             message : Message about error. Can be validation error or
-                      error from TinyDB
+                      error from the database
         200:
             success : Boolean value indicates that the request is success
             result  : null
@@ -244,20 +244,13 @@ def list_requests():
             success   : Boolean error status (False)
             result  : null
             message : Message about error. Can be validation error or
-                      error from TinyDBt
+                      error from the database
         200:
             success: Boolean value indicates that the request is success
             result: List of request objects
             endpoint: API endpoint
             message: The message for response
     """
-    # req = request.json
-    # print(req)
-    # search = req.get('search', None)
-    #
-    # if search is not None and search != "":
-    #     res = user_requests_table.search(query.name.search(search + '+') | query.description.search(search + '+'))
-    # else:
     try:
         res = user_manager.list_requests()
     except Exception as e:
@@ -281,7 +274,7 @@ def approve_user_request():
             error   : Boolean error status (False)
             result  : null
             message : Message about error. Can be validation error or
-                      error from TinyDB
+                      error from the database
         409:
             success : Boolean error status (False)
             result  : null
@@ -300,8 +293,6 @@ def approve_user_request():
         if user_manager.get_user_by_email(user_request["user_email"]):
             return error("Email already present."), 409
         user = user_manager.approve_request(request_id)
-        if not user:
-            return error(f"Request with id {request_id} not found"), 400
         return response(
             {"user_id": user["user_id"], "user_email": user["user_email"]},
             "Request successfully approved",
@@ -324,7 +315,7 @@ def reject_user_request():
             error   : Boolean error status (False)
             result  : null
             message : Message about error. Can be validation error or
-                      error from TinyDB
+                      error from the database
         201:
             success : Boolean value indicates that the request is success
             result  : null

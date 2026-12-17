@@ -9,24 +9,27 @@ Each `*Entry` class maps a table; an instance is one row of it.
 
 import uuid
 
+from fedbiomed.common.constants import _BaseEnum
 from fedbiomed.common.db import DatabaseEntry
 from fedbiomed.common.db_entries import checked_enum
 from sqlalchemy import CheckConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
-from .constants import UserRequestStatus, UserRoleType
-
-# `UserRoleType` values are numbers, which `checked_enum` does not hold
-_USER_ROLE_CHECK = (
-    f"user_role IN ({', '.join(str(role.value) for role in UserRoleType)})"
-)
-
 
 class UserEntry(DatabaseEntry):
     """Account that signs in to the GUI."""
 
+    class Role(int, _BaseEnum):
+        """What a GUI user may do; values as stored and carried in login tokens."""
+
+        ADMIN = 1
+        USER = 2
+
+    # `Role` values are numbers, which `checked_enum` does not hold
+    ROLE_CHECK = f"user_role IN ({', '.join(str(role.value) for role in Role)})"
+
     __tablename__ = "Users"
-    __table_args__ = (CheckConstraint(_USER_ROLE_CHECK),)
+    __table_args__ = (CheckConstraint(ROLE_CHECK),)
     # Reads are done for each request of an admin
     __security_log__ = DatabaseEntry.SecurityLog.WRITES
     __sensitive_fields__ = ("password_hash",)
@@ -39,7 +42,7 @@ class UserEntry(DatabaseEntry):
     password_hash: Mapped[str]
     user_name: Mapped[str]
     user_surname: Mapped[str]
-    # A `UserRoleType` value
+    # A `Role` value
     user_role: Mapped[int]
     # UTC ISO-8601 strings, which compare in time order
     creation_date: Mapped[str]
@@ -49,8 +52,12 @@ class UserEntry(DatabaseEntry):
 class UserRequestEntry(DatabaseEntry):
     """Request to open a GUI account, which an admin approves or rejects."""
 
+    class Status(str, _BaseEnum):
+        NEW = "NEW"
+        REJECTED = "REJECTED"
+
     __tablename__ = "Requests"
-    __table_args__ = (CheckConstraint(_USER_ROLE_CHECK),)
+    __table_args__ = (CheckConstraint(UserEntry.ROLE_CHECK),)
     __sensitive_fields__ = ("password_hash",)
 
     request_id: Mapped[str] = mapped_column(
@@ -60,8 +67,8 @@ class UserRequestEntry(DatabaseEntry):
     password_hash: Mapped[str]
     user_name: Mapped[str]
     user_surname: Mapped[str]
-    # A `UserRoleType` value, given to the account once approved
+    # A `UserEntry.Role` value, given to the account once approved
     user_role: Mapped[int]
-    request_status: Mapped[str] = mapped_column(checked_enum(UserRequestStatus))
+    request_status: Mapped[str] = mapped_column(checked_enum(Status))
     # UTC ISO-8601 string
     creation_date: Mapped[str]

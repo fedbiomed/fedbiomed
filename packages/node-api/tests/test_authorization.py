@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import pytest
-from fedbiomed_node_api.constants import UserRoleType
+from fedbiomed_node_api.db_entries import UserEntry
 
 ADMIN_ENDPOINTS = [
     ("GET", "/api/admin/users/list"),
@@ -47,7 +47,7 @@ def test_admin_allowed(client, admin_headers, admin_user):
 
 
 def test_demoted_admin_cannot_reuse_old_token(client, users, admin_user, admin_headers):
-    users.set_role(admin_user["user_id"], UserRoleType.USER.value)
+    users.set_role(admin_user["user_id"], UserEntry.Role.USER.value)
     assert client.get("/api/admin/users/list", headers=admin_headers).status_code == 403
 
 

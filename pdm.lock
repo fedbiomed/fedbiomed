@@ -5,7 +5,7 @@
 groups = ["default", "dev", "docs", "local", "test"]
 strategy = ["inherit_metadata"]
 lock_version = "4.5.0"
-content_hash = "sha256:42bb8e326a559c022bc8a051599a5850988e6ba5f366d03c2d2219a4fa7dd2ed"
+content_hash = "sha256:b8abb7c2a83353085e79390356560159c1edb7f22650a6a63f18f899b33bf933"
 
 [[metadata.targets]]
 requires_python = ">=3.11,<3.15"
@@ -1014,7 +1014,6 @@ dependencies = [
     "scipy>=1.10.0",
     "sqlalchemy~=2.1",
     "tabulate<0.10.0,>=0.9.0",
-    "tinydb~=4.7.1",
     "torch>=1.13.0",
     "torchvision>=0.14.0",
     "unet<0.8.0,>=0.7.7",
@@ -4499,34 +4498,6 @@ groups = ["default", "local"]
 files = [
     {file = "threadpoolctl-3.8.0-py3-none-any.whl", hash = "sha256:f1b49c82704d50f13ffae019c727b0fa4f6791a58f48f06a09c45face1be66da"},
     {file = "threadpoolctl-3.8.0.tar.gz", hash = "sha256:01080674ad7ac6182429c918a79de92da789bb448acc02fc0b620b1abd6b6137"},
-]
-
-[[package]]
-name = "tinycss2"
-version = "1.5.1"
-requires_python = ">=3.10"
-summary = "A tiny CSS parser"
-groups = ["docs", "local"]
-dependencies = [
-    "webencodings>=0.4",
-]
-files = [
-    {file = "tinycss2-1.5.1-py3-none-any.whl", hash = "sha256:3415ba0f5839c062696996998176c4a3751d18b7edaaeeb658c9ce21ec150661"},
-    {file = "tinycss2-1.5.1.tar.gz", hash = "sha256:d339d2b616ba90ccce58da8495a78f46e55d4d25f9fd71dfd526f07e7d53f957"},
-]
-
-[[package]]
-name = "tinydb"
-version = "4.7.1"
-requires_python = ">=3.7,<4.0"
-summary = "TinyDB is a tiny, document oriented database optimized for your happiness :)"
-groups = ["default", "local"]
-dependencies = [
-    "typing-extensions<5.0.0,>=3.10.0; python_full_version <= \"3.7.0\"",
-]
-files = [
-    {file = "tinydb-4.7.1-py3-none-any.whl", hash = "sha256:1534e498ca23f55c43b0f1e7c0cf174049498ab45a887c82ba9831e0f9868df3"},
-    {file = "tinydb-4.7.1.tar.gz", hash = "sha256:8955c239a79b8a6c8f637900152e2de38690848199d71d870c33c16405433ca5"},
 ]
 
 [[package]]

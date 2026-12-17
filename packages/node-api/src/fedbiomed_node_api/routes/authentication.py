@@ -33,7 +33,7 @@ def update_password():
             error   : Boolean error status (False)
             result  : null
             message : Message about error. Can be validation error or
-                      error from TinyDB
+                      error from the database
         201:
             success : Boolean value indicates that the request is success
             result  : null
@@ -86,7 +86,7 @@ def register():
             error   : Boolean error status (False)
             result  : null
             message : Message about error. Can be validation error or
-                      error from TinyDB
+                      error from the database
         409:
             success : Boolean error status (False)
             result  : null
@@ -141,12 +141,12 @@ def login():
             error   : Boolean error status (False)
             result  : null
             message : Message about error. Can be validation error or
-                      error from TinyDB
+                      error from the database
         401:
             success : Boolean error status (False)
             result  : null
             message : Message about error. Can be validation error or
-                      error from TinyDB
+                      error from the database
         200:
             success : Boolean value indicates that the request is success
             result  : null
@@ -170,8 +170,8 @@ def login():
         additional_claims = {
             "email": user["user_email"],
             "role": user["user_role"],
-            "name": user.get("user_name", "No-name"),
-            "surname": user.get("user_surname", "No-name"),
+            "name": user["user_name"],
+            "surname": user["user_surname"],
         }
         access_token = create_access_token(
             identity=user["user_id"], fresh=True, additional_claims=additional_claims
