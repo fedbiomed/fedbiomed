@@ -9,11 +9,12 @@ Each `*Entry` class maps a table; an instance is one row of it.
 
 import uuid
 
-from fedbiomed.common.constants import UserRequestStatus, UserRoleType
 from fedbiomed.common.db import DatabaseEntry
 from fedbiomed.common.db_entries import checked_enum
 from sqlalchemy import CheckConstraint
 from sqlalchemy.orm import Mapped, mapped_column
+
+from .constants import UserRequestStatus, UserRoleType
 
 # `UserRoleType` values are numbers, which `checked_enum` does not hold
 _USER_ROLE_CHECK = (

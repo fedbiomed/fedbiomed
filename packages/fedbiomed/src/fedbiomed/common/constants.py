@@ -433,30 +433,6 @@ class ErrorNumbers(_BaseEnum):
     FB999 = "FB999: unknown error code sent by the node"
 
 
-class UserRoleType(int, _BaseEnum):
-    """Enumeration class, used to characterize the type of component of the fedbiomed architecture
-
-    Attributes:
-        ADMIN: User with Admin role
-        USER: Simple user
-    """
-
-    ADMIN = 1
-    USER = 2
-
-
-class UserRequestStatus(str, _BaseEnum):
-    """Enumeration class, used to characterize the status for user registration requests
-
-    Attributes:
-        NEW: New user registration
-        REJECTED: Rejected status
-    """
-
-    NEW = "NEW"
-    REJECTED = "REJECTED"
-
-
 class Stats(_BaseEnum):
     """Enumeration class for Federated Analytics types
 

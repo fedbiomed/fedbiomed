@@ -7,11 +7,11 @@ import uuid
 from datetime import datetime
 from typing import Dict
 
-from fedbiomed.common.constants import UserRoleType
 from tinydb import Query, TinyDB
 from tinydb.table import Table
 from werkzeug.local import LocalProxy
 
+from .constants import UserRoleType
 from .services import service_proxy
 from .utils import set_password_hash
 
