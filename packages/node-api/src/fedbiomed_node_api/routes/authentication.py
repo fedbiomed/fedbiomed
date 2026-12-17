@@ -1,7 +1,6 @@
 import uuid
 from datetime import datetime
 
-from fedbiomed.common.constants import UserRequestStatus, UserRoleType
 from flask import request
 from flask_jwt_extended import (
     create_access_token,
@@ -12,6 +11,7 @@ from flask_jwt_extended import (
 )
 from tinydb import Query
 
+from ..constants import UserRequestStatus, UserRoleType
 from ..db import user_requests_table, user_table
 from ..helpers.auth_helpers import (
     check_password_hash,

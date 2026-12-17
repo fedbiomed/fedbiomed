@@ -3,11 +3,11 @@ import string
 import uuid
 from datetime import datetime
 
-from fedbiomed.common.constants import UserRequestStatus, UserRoleType
 from flask import request
 from flask_jwt_extended import get_jwt
 from tinydb import Query, where
 
+from ..constants import UserRequestStatus, UserRoleType
 from ..db import user_requests_table, user_table
 from ..helpers.auth_helpers import admin_required, set_password_hash
 from ..middlewares import middleware

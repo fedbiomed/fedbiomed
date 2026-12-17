@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import pytest
-from fedbiomed.common.constants import UserRoleType
+from fedbiomed_node_api.constants import UserRoleType
 
 ADMIN_ENDPOINTS = [
     ("GET", "/api/admin/users/list"),

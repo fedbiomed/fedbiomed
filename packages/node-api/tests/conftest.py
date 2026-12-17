@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 from cachelib import SimpleCache
-from fedbiomed.common.constants import NODE_DATA_FOLDER, UserRoleType
+from fedbiomed.common.constants import NODE_DATA_FOLDER
 from fedbiomed.common.logger import logger
 from fedbiomed.node.config import NodeConfig, node_component
 from fedbiomed.node.db_entries import NodeProcessStateEntry
@@ -15,6 +15,7 @@ from fedbiomed.node.node_pm import NodeProcessManager
 from fedbiomed_node_api import application
 from fedbiomed_node_api import services as api_services
 from fedbiomed_node_api.config import Config
+from fedbiomed_node_api.constants import UserRoleType
 from fedbiomed_node_api.helpers.auth_helpers import set_password_hash
 from flask_jwt_extended import create_access_token, create_refresh_token
 

@@ -4,8 +4,8 @@
 """Exercise full Node API workflows through the real application and node state."""
 
 import pytest
-from fedbiomed.common.constants import UserRequestStatus
 from fedbiomed.node.dataset_manager import DatasetManager
+from fedbiomed_node_api.constants import UserRequestStatus
 
 
 @pytest.fixture

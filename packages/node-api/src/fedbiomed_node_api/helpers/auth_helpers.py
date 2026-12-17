@@ -2,13 +2,13 @@ import re
 from functools import wraps
 from hashlib import sha512
 
-from fedbiomed.common.constants import UserRoleType
 from flask_jwt_extended import (
     get_jwt,
     verify_jwt_in_request,
 )
 from tinydb import Query
 
+from ..constants import UserRoleType
 from ..db import user_table
 from ..utils import error
 
