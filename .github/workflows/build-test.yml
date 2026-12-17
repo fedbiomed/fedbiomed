@@ -2,9 +2,9 @@
 name: Fed-BioMed Build Test
 run-name: ${{ github.event_name == 'schedule' && 'Fed-BioMed Full Build Test' || 'Fed-BioMed Build Test' }}
 description: |
-  Unit tests, the MNIST smoke test and one documentation build. Both triggers run
-  the same suites: a pull request takes the endpoint interpreters on the hosted
-  runners, the schedule takes every interpreter on every runner.
+  Python unit tests, the MNIST smoke test and one documentation
+  build. Pull requests use the endpoint Python interpreters on hosted runners.
+  Scheduled runs test every Python interpreter on every runner in the matrix.
 
 on:
   pull_request:
