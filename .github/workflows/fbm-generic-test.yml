@@ -1,8 +1,9 @@
 ---
 name: Fed-BioMed Tests (Reusable)
 description: |
-  Shared implementation of the documentation, Python and frontend unit tests,
-  MNIST and end-to-end jobs. Callers and manual runs can select the same suites.
+  Shared implementation of the documentation, unit, MNIST and end-to-end jobs.
+  Callers choose the matrix and which suites run; the manual form exposes the
+  same inputs.
 
 on:
   workflow_call:
@@ -24,11 +25,6 @@ on:
         type: boolean
       run-unit:
         description: Run the unit-test matrix
-        required: false
-        default: false
-        type: boolean
-      run-frontend:
-        description: Run frontend unit tests on each selected runner
         required: false
         default: false
         type: boolean
@@ -66,11 +62,6 @@ on:
         type: boolean
       run-unit:
         description: Run the unit-test matrix
-        required: false
-        default: false
-        type: boolean
-      run-frontend:
-        description: Run frontend unit tests on each selected runner
         required: false
         default: false
         type: boolean
@@ -194,35 +185,6 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 14
-
-  frontend-test:
-    name: Frontend unit tests (${{ matrix.os }})
-    if: ${{ inputs.run-frontend }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(inputs.os-list || '["ubuntu-latest","macos-latest"]') }}
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        working-directory: packages/node-ui/ui
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-
-      - name: Install Yarn
-        run: npm install --global yarn@1.22.22
-
-      - name: Install frontend dependencies
-        run: yarn install --frozen-lockfile
-
-      - name: Run frontend unit tests
-        env:
-          CI: "true"
-        run: yarn test --watchAll=false --runInBand
 
   mnist-test:
     name: MNIST (${{ matrix.os }}, ${{ matrix.python-version }})
