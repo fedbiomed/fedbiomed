@@ -40,5 +40,6 @@ include = [
 packages = ["src/fedbiomed_node_api"]
 
 [tool.pytest.ini_options]
+tmp_path_retention_policy = "none"
 testpaths = ["tests"]
 addopts = ["--import-mode=importlib"]

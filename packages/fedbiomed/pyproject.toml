@@ -169,6 +169,7 @@ build-backend = "hatchling.build"
 fedbiomed = "fedbiomed.cli:run"
 
 [tool.pytest.ini_options]
+tmp_path_retention_policy = "none"
 testpaths = ["tests"]
 pythonpath = ["tests"]
 asyncio_mode = "strict"
