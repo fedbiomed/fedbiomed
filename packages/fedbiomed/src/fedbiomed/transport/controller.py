@@ -152,7 +152,12 @@ class GrpcAsyncTaskController:
             )
 
     async def is_connected(self) -> bool:
-        """Checks if there is running tasks"""
+        """Check whether all gRPC client tasks are still running.
+
+        Returns:
+            False if any task has finished, failed or been cancelled. True
+            otherwise, including when there are no tasks.
+        """
 
         async with self._clients_lock:
             tasks = [
@@ -240,15 +245,20 @@ class GrpcController(GrpcAsyncTaskController):
         asyncio.run_coroutine_threadsafe(super().send(message, broadcast), self._loop)
 
     def is_connected(self) -> bool:
-        """Check the gRPC client tasks from outside the controller thread.
+        """Check whether all gRPC client tasks are still running.
+
+        This method should only be called from different thread than the one that asyncio loop running in.
+
+        A client task can keep running while the node reconnects to a researcher
+        after a disconnection or an RPC timeout.
 
         Returns:
-            True if all client tasks are running. False if the controller thread
-            stopped or the connection check timed out.
+            False if any client task has ended, the thread running the gRPC
+            event loop has stopped, or the check itself times out. True otherwise.
 
         Raises:
             FedbiomedCommunicationError: The controller has not started or the
-                caller is running on its event loop thread.
+                caller is on the thread running the gRPC event loop.
         """
         if self._thread is None or not self._is_started.is_set():
             raise FedbiomedCommunicationError(

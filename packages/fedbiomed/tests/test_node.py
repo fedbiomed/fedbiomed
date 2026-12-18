@@ -423,8 +423,10 @@ def test_node_on_message_train_logs_request_lifecycle(mocker, task_queue_add, no
 
 def test_node_on_message_normal_case_scenario_secagg_delete(mocker, node_env):
     """A successful deletion confirms the requested context to the researcher."""
-    skm = mocker.patch("fedbiomed.node.node.SecaggManager", autospec=True)
-    manager = skm.return_value.return_value
+    secagg_manager_factory = mocker.patch(
+        "fedbiomed.node.node.SecaggManager", autospec=True
+    )
+    manager = secagg_manager_factory.return_value.return_value
     manager.remove.return_value = True
 
     node_env.node.on_message(secagg_delete_request.to_dict())
@@ -760,8 +762,11 @@ def test_node_on_message_secagg_delete_failure(mocker, node_env, element, remova
     request = replace(secagg_delete_request, element=element)
     # An invalid element fails in the factory before it opens a database.
     if removal is not None:
-        skm = mocker.patch("fedbiomed.node.node.SecaggManager", autospec=True)
-        skm.return_value.return_value.remove.side_effect = [removal]
+        secagg_manager_factory = mocker.patch(
+            "fedbiomed.node.node.SecaggManager", autospec=True
+        )
+        manager = secagg_manager_factory.return_value.return_value
+        manager.remove.side_effect = [removal]
 
     node_env.node.on_message(request.to_dict())
 
