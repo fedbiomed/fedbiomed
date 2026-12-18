@@ -129,6 +129,8 @@ researcher = [
 	"tensorboard ~=2.18.0",
 	"jupyter",
 	"ipython",
+    "fastapi >=0.115,<0.120",
+	"uvicorn >=0.30,<0.40"
 ]
 
 node-api = ["fedbiomed-node-api==6.5.1"]
