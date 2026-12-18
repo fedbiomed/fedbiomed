@@ -12,12 +12,14 @@ import inspect as pyinspect
 import re
 import sys
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from enum import Enum
 from functools import cache
 from pathlib import Path
-from typing import Iterator, List, Self
+from typing import Iterator, List, Optional, Self
 
 from sqlalchemy import Engine, create_engine, event, inspect
+from sqlalchemy import Enum as SqlEnum
 from sqlalchemy.orm import (
     DeclarativeBase,
     MappedAsDataclass,
@@ -25,7 +27,7 @@ from sqlalchemy.orm import (
     Session,
 )
 
-from fedbiomed.common.constants import ErrorNumbers
+from fedbiomed.common.constants import ErrorNumbers, _BaseEnum
 from fedbiomed.common.exceptions import FedbiomedError
 from fedbiomed.common.logger import logger
 
@@ -65,6 +67,25 @@ class Database:
         """Takes the write lock at begin, so checks hold against the other processes."""
         # Waits for another process holding the lock up to the engine's timeout
         connection.exec_driver_sql("BEGIN IMMEDIATE")
+
+
+def checked_enum(values: type[_BaseEnum]) -> SqlEnum:
+    """Column type holding a value of `values`, checked by SQLite."""
+    return SqlEnum(*values.list(), native_enum=False, create_constraint=True)
+
+
+def utc_iso(moment: Optional[datetime] = None) -> str:
+    """Value of a date column: `moment`, or now, in UTC ISO-8601 to the second.
+
+    The values compare in time order, so date columns are sorted and compared as text.
+    """
+    moment = datetime.now(timezone.utc) if moment is None else moment
+    return (
+        moment.astimezone(timezone.utc)
+        .replace(microsecond=0)
+        .isoformat()
+        .replace("+00:00", "Z")
+    )
 
 
 # One Database per process: a process only passes its component's path
