@@ -40,17 +40,17 @@ To find the specific rule code reported by `ruff`, you can run `pre-commit run r
 
 ## Code writing rules
 
-### general
-
-- use getters/setters instead of `@property`
-
 ### exceptions handling
 
 - on the node: in general, node should not stop because of exceptions that occur while executing requests received from researcher. Top level layer code should catch and handle the exceptions, and can send an error message to the researcher (but without full exception message to avoid leaking information).
 
 - on the researcher: general behaviour is to propagate the exceptions to the top level layer, where they are transformed to a friendlier output. Researcher displays this output and stops.
 
+- use `from` when exception is raised from another exception
+
 - when a class raises an exception, it raises a FedbiomedSomethingError, not a python native error: use exceptions defined in **fedbiomed.common.exceptions** or define new ones (eg: one per module) :
+
+
 
   Do:
   ```
@@ -105,7 +105,7 @@ To find the specific rule code reported by `ruff`, you can run `pre-commit run r
     try:
       mycode()
     except Exception as e:
-      raise FedbiomedSomeerror
+      raise FedbiomedSomeerror from e
     ```
 
   - should use the `except Exception:` in top layer code for handling unexpected errors. On the node, exception is not re-raised and an error message is sent to the researcher.
@@ -185,6 +185,10 @@ To find the specific rule code reported by `ruff`, you can run `pre-commit run r
       _msg = ErrorNumbers.FBxxx.value + ": the file " + filename + " does not exist"
       raise OneOfFedbiomedError(_msg)
   ```
+
+### logging
+
+- Do not log every exception individually. Identify the final interface, the methods involved, and the execution flow leading to the method that was accessed. Ensure that the exception is caught and logged at the appropriate level.
 
 ### arguments checking
 
