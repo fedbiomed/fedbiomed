@@ -108,6 +108,14 @@ class FedbiomedExperimentError(FedbiomedError):
     pass
 
 
+class FedbiomedJobCancelledError(FedbiomedError):
+    """
+    Raised in a running job at a checkpoint, once its cancellation was requested.
+    """
+
+    pass
+
+
 class FedbiomedLoadingBlockError(FedbiomedError):
     """
     Exception specific to the DataLoadingBlock classes/subclasses.
