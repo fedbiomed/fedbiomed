@@ -117,7 +117,7 @@ password = admin
 !!! note "Admin e-mail"
     Please modify admin e-mail address before starting the node GUI for the first time.
     Otherwise, it will create an admin with default
-    e-mail address. If the admin is already created it can only be changed manually through database file.
+    e-mail address. If the admin is already created it can only be changed manually through the `Users` table of the node database (`etc/<db>.sqlite`).
 
 !!! note "e-mail addresses"
     Currently, e-mail addresses are only used a login name by Fed-BioMed GUI. This is neither a user

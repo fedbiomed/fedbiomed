@@ -1,7 +1,3 @@
-import uuid
-from datetime import datetime
-
-from fedbiomed.common.constants import UserRequestStatus, UserRoleType
 from flask import request
 from flask_jwt_extended import (
     create_access_token,
@@ -10,21 +6,15 @@ from flask_jwt_extended import (
     jwt_required,
     unset_jwt_cookies,
 )
-from tinydb import Query
 
-from ..db import user_requests_table, user_table
-from ..helpers.auth_helpers import (
-    check_password_hash,
-    get_user_by_email,
-    set_password_hash,
-)
 from ..middlewares import middleware
 from ..middlewares.auth_validation import validate_email_register, validate_password
 from ..schemas import ValidateLoginRequest, ValidateUserFormRequest
+from ..services import service_proxy
 from ..utils import error, response, validate_request_data
 from .api import api, auth
 
-query = Query()
+user_manager = service_proxy("user_manager")
 
 
 @api.route("/update-password", methods=["POST"])
@@ -43,7 +33,7 @@ def update_password():
             error   : Boolean error status (False)
             result  : null
             message : Message about error. Can be validation error or
-                      error from TinyDB
+                      error from the database
         201:
             success : Boolean value indicates that the request is success
             result  : null
@@ -58,24 +48,20 @@ def update_password():
         # TODO: allow also operation if user's role is admin
         return error("Error invalid user id"), 400
 
-    user_name = get_user_by_email(email)
+    user_name = user_manager.get_user_by_email(email)
 
     if not user_name:
         return error("Invalid operation: User does not belong to database"), 400
 
     try:
-        res = user_table.get(query.user_email == email)
-        if not check_password_hash(old_password, res["password_hash"]):
+        user = user_manager.check_password(email, old_password)
+        if not user:
             # check that old password provided is correct
             return error("Incorrect old password"), 400
-        user_table.update(
-            {"password_hash": set_password_hash(password)},
-            query.user_email == decoded_json["email"],
-        )
-        res = user_table.get(query.user_email == email)
+        user_manager.set_password(user["user_id"], password)
 
         return response(
-            {"user_id": res["user_id"], "user_email": email},
+            {"user_id": user["user_id"], "user_email": email},
             "User password successfully updated",
         ), 200
 
@@ -100,7 +86,7 @@ def register():
             error   : Boolean error status (False)
             result  : null
             message : Message about error. Can be validation error or
-                      error from TinyDB
+                      error from the database
         409:
             success : Boolean error status (False)
             result  : null
@@ -122,28 +108,13 @@ def register():
         return error("Password confirmation does not match to the password"), 400
 
     try:
-        # Create unique id for the request
-        request_id = "request_" + str(uuid.uuid4())
-        user_requests_table.insert(
-            {
-                "user_name": name,
-                "user_surname": surname,
-                "user_email": email,
-                "password_hash": set_password_hash(password),
-                "user_role": UserRoleType.USER,
-                "creation_date": datetime.now().isoformat(),
-                "request_id": request_id,
-                "request_status": UserRequestStatus.NEW,
-            }
-        )
+        user_request = user_manager.add_request(email, password, name, surname)
     except Exception as e:
         return error(str(e)), 400
 
-    res = user_requests_table.get(query.request_id == request_id)
-
     return response(
         {
-            "request_id": res["request_id"],
+            "request_id": user_request["request_id"],
         },
         "A request has been sent to administrator for account creation",
     ), 201
@@ -170,12 +141,12 @@ def login():
             error   : Boolean error status (False)
             result  : null
             message : Message about error. Can be validation error or
-                      error from TinyDB
+                      error from the database
         401:
             success : Boolean error status (False)
             result  : null
             message : Message about error. Can be validation error or
-                      error from TinyDB
+                      error from the database
         200:
             success : Boolean value indicates that the request is success
             result  : null
@@ -186,7 +157,7 @@ def login():
     email = req["email"]
     password = req["password"]
 
-    user = get_user_by_email(email)
+    user = user_manager.get_user_by_email(email)
 
     if not user:
         # user account not found
@@ -195,12 +166,12 @@ def login():
         ), 401
 
     # Should send back only one item
-    if check_password_hash(password, user["password_hash"]):
+    if user_manager.check_password(email, password):
         additional_claims = {
             "email": user["user_email"],
             "role": user["user_role"],
-            "name": user.get("user_name", "No-name"),
-            "surname": user.get("user_surname", "No-name"),
+            "name": user["user_name"],
+            "surname": user["user_surname"],
         }
         access_token = create_access_token(
             identity=user["user_id"], fresh=True, additional_claims=additional_claims
@@ -209,10 +180,7 @@ def login():
             identity=user["user_id"], additional_claims=additional_claims
         )
 
-        # Update last login
-        user_table.update(
-            {"last_login": datetime.now().isoformat()}, query.user_id == user["user_id"]
-        )
+        user_manager.record_login(user["user_id"])
 
         resp = response(
             data={

@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from sqlalchemy import JSON, CheckConstraint, Enum, ForeignKey
+from sqlalchemy import JSON, CheckConstraint, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from fedbiomed.common.constants import (
@@ -19,15 +19,10 @@ from fedbiomed.common.constants import (
     ErrorNumbers,
     TrainingPlanApprovalStatus,
     TrainingPlanStatus,
-    _BaseEnum,
 )
 from fedbiomed.common.db import DatabaseEntry
+from fedbiomed.common.db_entries import checked_enum
 from fedbiomed.common.exceptions import FedbiomedError
-
-
-def _checked_enum(values: type[_BaseEnum]) -> Enum:
-    """Column type holding a value of `values`, checked by SQLite."""
-    return Enum(*values.list(), native_enum=False, create_constraint=True)
 
 
 def utc_iso(moment: Optional[datetime] = None) -> str:
@@ -53,7 +48,7 @@ class DatasetEntry(DatabaseEntry):
         primary_key=True, default_factory=lambda: f"dataset_{uuid.uuid4()}"
     )
     name: Mapped[str]
-    data_type: Mapped[str] = mapped_column(_checked_enum(DatasetTypes))
+    data_type: Mapped[str] = mapped_column(checked_enum(DatasetTypes))
     tags: Mapped[list[str]] = mapped_column(JSON)
     description: Mapped[str]
     path: Mapped[str]
@@ -113,7 +108,7 @@ class DynamicDatasetEntry(DatabaseEntry):
     name: Mapped[str | None] = mapped_column(default=None)
     tags: Mapped[list[str] | None] = mapped_column(JSON, default=None)
     data_type: Mapped[str | None] = mapped_column(
-        _checked_enum(DatasetTypes), default=None
+        checked_enum(DatasetTypes), default=None
     )
     description: Mapped[str | None] = mapped_column(default=None)
     dataset_parameters: Mapped[dict[str, Any] | None] = mapped_column(
@@ -128,7 +123,7 @@ class DlpEntry(DatabaseEntry):
 
     dlp_id: Mapped[str] = mapped_column(primary_key=True)
     dlp_name: Mapped[str] = mapped_column(unique=True)
-    target_dataset_type: Mapped[str] = mapped_column(_checked_enum(DatasetTypes))
+    target_dataset_type: Mapped[str] = mapped_column(checked_enum(DatasetTypes))
     loading_blocks: Mapped[dict[str, str]] = mapped_column(JSON)
     key_paths: Mapped[dict[str, list[str]]] = mapped_column(JSON)
 
@@ -186,9 +181,9 @@ class TrainingPlanEntry(DatabaseEntry):
     algorithm: Mapped[str]
     # Source code of the plan
     training_plan: Mapped[str]
-    training_plan_type: Mapped[str] = mapped_column(_checked_enum(TrainingPlanStatus))
+    training_plan_type: Mapped[str] = mapped_column(checked_enum(TrainingPlanStatus))
     training_plan_status: Mapped[str] = mapped_column(
-        _checked_enum(TrainingPlanApprovalStatus)
+        checked_enum(TrainingPlanApprovalStatus)
     )
     # UTC ISO-8601 strings, which compare in time order
     date_registered: Mapped[str]

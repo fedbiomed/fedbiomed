@@ -72,7 +72,7 @@ def remove_dataset():
             success   : Boolean error status (False)
             result  : null
             message : Message about error. Can be validation error or
-                      error from TinyDB
+                      error from the database
         200:
             success : Boolean value indicates that the request is success
             result  : null
@@ -113,10 +113,10 @@ def add_dataset():
             error   : Boolean error status
             result  : null
             message : Message about error. Can be validation error or
-                      error from TinyDB
+                      error from the database
         200:
             success : Boolean value indicates that the request is success
-            result  : Dataset object (TindyDB doc).
+            result  : Dataset object.
             message : The message for response
 
     """
@@ -158,7 +158,7 @@ def update_dataset():
             success : False, Boolean success status always, False
             result  : null
             message : Message about error. Can be validation error or
-                      error from TinyDB
+                      error from the database
 
         200:
             success : Boolean value indicates that the request is success

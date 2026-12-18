@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 from cachelib import SimpleCache
-from fedbiomed.common.constants import NODE_DATA_FOLDER, UserRoleType
+from fedbiomed.common.constants import NODE_DATA_FOLDER
 from fedbiomed.common.logger import logger
 from fedbiomed.node.config import NodeConfig, node_component
 from fedbiomed.node.db_entries import NodeProcessStateEntry
@@ -15,7 +15,7 @@ from fedbiomed.node.node_pm import NodeProcessManager
 from fedbiomed_node_api import application
 from fedbiomed_node_api import services as api_services
 from fedbiomed_node_api.config import Config
-from fedbiomed_node_api.helpers.auth_helpers import set_password_hash
+from fedbiomed_node_api.db_entries import UserEntry
 from flask_jwt_extended import create_access_token, create_refresh_token
 
 
@@ -27,6 +27,7 @@ def app_factory(tmp_path, mocker):
         root = tmp_path / node_id
         data = root / NODE_DATA_FOLDER
         data.mkdir(parents=True)
+        (root / "etc").mkdir()
         parser = ConfigParser()
         parser.read_dict(
             {
@@ -64,7 +65,6 @@ def app_factory(tmp_path, mocker):
                 DATA_PATH_RW=str(data),
                 DATA_PATH_SAVE=str(data),
                 NODE_DB_PATH=node_config.getpath("default", "db"),
-                GUI_DB_PATH=str(root / "users.json"),
                 DEFAULT_ADMIN_CREDENTIAL={
                     "email": "admin@example.org",
                     "password": "Test1234",
@@ -153,26 +153,19 @@ def services(app):
 
 @pytest.fixture
 def users(services):
-    return services["user_database"].table("Users")
+    return services["user_manager"]
 
 
 @pytest.fixture
 def admin_user(users):
-    return next(user for user in users.all() if user["user_role"] == UserRoleType.ADMIN)
+    return next(
+        user for user in users.list_users() if user["user_role"] == UserEntry.Role.ADMIN
+    )
 
 
 @pytest.fixture
 def normal_user(users):
-    user = {
-        "user_id": "user_test",
-        "user_email": "test@example.org",
-        "user_name": "Test",
-        "user_surname": "User",
-        "user_role": UserRoleType.USER,
-        "password_hash": set_password_hash("TestPass123"),
-    }
-    users.insert(user)
-    return user
+    return users.add_user("test@example.org", "TestPass123", "Test", "User")
 
 
 @pytest.fixture
