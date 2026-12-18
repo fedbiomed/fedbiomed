@@ -8,10 +8,9 @@ Each `*Entry` class maps a table; an instance is one row of it.
 """
 
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any
 
-from sqlalchemy import JSON, CheckConstraint, Enum, ForeignKey
+from sqlalchemy import JSON, CheckConstraint, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from fedbiomed.common.constants import (
@@ -19,29 +18,10 @@ from fedbiomed.common.constants import (
     ErrorNumbers,
     TrainingPlanApprovalStatus,
     TrainingPlanStatus,
-    _BaseEnum,
 )
-from fedbiomed.common.db import DatabaseEntry
+from fedbiomed.common.db import DatabaseEntry, utc_iso  # noqa: F401  # re-exported
+from fedbiomed.common.db import checked_enum as _checked_enum
 from fedbiomed.common.exceptions import FedbiomedError
-
-
-def _checked_enum(values: type[_BaseEnum]) -> Enum:
-    """Column type holding a value of `values`, checked by SQLite."""
-    return Enum(*values.list(), native_enum=False, create_constraint=True)
-
-
-def utc_iso(moment: Optional[datetime] = None) -> str:
-    """Value of a date column: `moment`, or now, in UTC ISO-8601 to the second.
-
-    The values compare in time order, so date columns are sorted and compared as text.
-    """
-    moment = datetime.now(timezone.utc) if moment is None else moment
-    return (
-        moment.astimezone(timezone.utc)
-        .replace(microsecond=0)
-        .isoformat()
-        .replace("+00:00", "Z")
-    )
 
 
 class DatasetEntry(DatabaseEntry):
