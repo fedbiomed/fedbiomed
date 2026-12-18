@@ -50,9 +50,18 @@ class _BaseJob(ABC):
         self._message = request.__class__.__name__
 
     def _build_error_msg(
-        self, msg: str, errnum: str = ErrorNumbers.FB313.value
+        self, msg: str, errnum: ErrorNumbers = ErrorNumbers.FB313
     ) -> ErrorMessage:
-        """Build error message for job failure."""
+        """Build error message for job failure.
+
+        Args:
+            msg: Readable description of the failure, sent to the researcher.
+            errnum: Error number; the message carries its code, e.g. `FB325`, as
+                the node's other error messages do.
+
+        Returns:
+            The error message replying to the job's request.
+        """
         logger.security_event(
             operation="job_finished_error",
             status="failed",
@@ -67,7 +76,7 @@ class _BaseJob(ABC):
             node_id=self._node_id,
             node_name=self._node_name,
             extra_msg=msg,
-            errnum=errnum,
+            errnum=errnum.name,
         )
 
     @abstractmethod

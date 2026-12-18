@@ -89,7 +89,7 @@ class PreprocJob(_BaseJob):
             return self._build_error_msg(
                 "Preprocessing is not allowed on this node by node configuration for "
                 f"experiment {self._experiment_id} with preproc_id {self._preproc_id}",
-                errnum=ErrorNumbers.FB326.value,
+                errnum=ErrorNumbers.FB326,
             )
 
         # Further check message parameters if needed
@@ -103,7 +103,7 @@ class PreprocJob(_BaseJob):
             logger.debug(f"{msg}: {e}")
             return self._build_error_msg(
                 msg,
-                errnum=ErrorNumbers.FB326.value,
+                errnum=ErrorNumbers.FB326,
             )
         try:
             preproc_type_jobs = _preproc_type_to_jobs[self._preproc_type]
@@ -116,7 +116,7 @@ class PreprocJob(_BaseJob):
             logger.debug(f"{msg}: {e}")
             return self._build_error_msg(
                 msg,
-                errnum=ErrorNumbers.FB326.value,
+                errnum=ErrorNumbers.FB326,
             )
         try:
             self._preproc_step = preproc_type_steps(self._preproc_step_raw)
@@ -128,7 +128,7 @@ class PreprocJob(_BaseJob):
             logger.debug(f"{msg}: {e}")
             return self._build_error_msg(
                 msg,
-                errnum=ErrorNumbers.FB326.value,
+                errnum=ErrorNumbers.FB326,
             )
 
         # Here we can check content of some preproc_args
@@ -144,7 +144,7 @@ class PreprocJob(_BaseJob):
             return self._build_error_msg(
                 f"Dataset with id={self._dataset_id} not found in local database for "
                 f"experiment={self._experiment_id} with preproc_id={self._preproc_id}",
-                errnum=ErrorNumbers.FB326.value,
+                errnum=ErrorNumbers.FB326,
             )
         dataset_type = dataset_entry.get("data_type")
 
@@ -167,7 +167,7 @@ class PreprocJob(_BaseJob):
             logger.debug(f"{msg}: {e}")
             return self._build_error_msg(
                 msg,
-                errnum=ErrorNumbers.FB326.value,
+                errnum=ErrorNumbers.FB326,
             )
 
         exclude_args = ["biological_model", "global_bias_model"]
@@ -215,7 +215,7 @@ class PreprocJob(_BaseJob):
             logger.debug(f"{msg}: {e}")
             return self._build_error_msg(
                 msg,
-                errnum=ErrorNumbers.FB326.value,
+                errnum=ErrorNumbers.FB326,
             )
 
         logger.security_event(
@@ -266,5 +266,5 @@ class PreprocJob(_BaseJob):
             logger.debug(f"{msg}: {e}")
             return self._build_error_msg(
                 msg,
-                errnum=ErrorNumbers.FB326.value,
+                errnum=ErrorNumbers.FB326,
             )

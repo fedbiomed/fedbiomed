@@ -229,7 +229,7 @@ class FAJob(_BaseJob):
                 f"aggregation clipping range; encrypting would "
                 f"corrupt the result.{where} Restrict the request."
             ),
-            errnum=ErrorNumbers.FB325.value,
+            errnum=ErrorNumbers.FB325,
         )
 
     def run(self) -> FAReply | ErrorMessage:
@@ -238,7 +238,7 @@ class FAJob(_BaseJob):
         if not self._allow_fa:
             return self._build_error_msg(
                 "Federated Analytics are not allowed on this node by node configuration.",
-                errnum=ErrorNumbers.FB325.value,
+                errnum=ErrorNumbers.FB325,
             )
 
         # Validate that all requested stats are valid enum values
@@ -248,19 +248,19 @@ class FAJob(_BaseJob):
             if invalid:
                 return self._build_error_msg(
                     msg=f"'stats' contains unsupported values: {invalid}",
-                    errnum=ErrorNumbers.FB325.value,
+                    errnum=ErrorNumbers.FB325,
                 )
 
         try:
             dataset = self._build_dataset(DataReturnFormat.SKLEARN)
         except _InternalJobError as e:
-            return self._build_error_msg(msg=repr(e), errnum=ErrorNumbers.FB325.value)
+            return self._build_error_msg(msg=repr(e), errnum=ErrorNumbers.FB325)
 
         # Use compute_stats to handle all statistics
         if not hasattr(dataset, "compute_stats"):
             return self._build_error_msg(
                 msg="Dataset does not support analytics method 'compute_stats'.",
-                errnum=ErrorNumbers.FB325.value,
+                errnum=ErrorNumbers.FB325,
             )
 
         logger.debug(
@@ -283,7 +283,7 @@ class FAJob(_BaseJob):
                     f"Error during execution of analytics '{self._stats}' "
                     f"on node='{self._node_id}': {repr(e)}"
                 ),
-                errnum=ErrorNumbers.FB325.value,
+                errnum=ErrorNumbers.FB325,
             )
 
         try:
@@ -296,7 +296,7 @@ class FAJob(_BaseJob):
                 experiment_id=self._experiment_id,
             )
         except FedbiomedSecureAggregationError as e:
-            return self._build_error_msg(msg=repr(e), errnum=ErrorNumbers.FB325.value)
+            return self._build_error_msg(msg=repr(e), errnum=ErrorNumbers.FB325)
 
         if secagg_round.use_secagg:
             # FA uses fixed ranges, never recovered from the request.

@@ -152,7 +152,9 @@ class SecaggBaseSetup(ABC):
         # If round is not successful log error message
         if not success:
             logger.error(message)
-            return ErrorMessage(**{**common, "extra_msg": message})
+            return ErrorMessage(
+                **{**common, "extra_msg": message, "errnum": ErrorNumbers.FB318.name}
+            )
 
         return self._REPLY_CLASS(
             **{
@@ -381,7 +383,10 @@ class SecaggSetup:
         try:
             return SecaggSetup.element2class[element.name](**self.kwargs)
         except Exception as e:
+            # The message reaches the researcher: name the setup, not the node's
+            # internals (database path, objects) it was given.
             raise FedbiomedSecaggError(
                 f"{ErrorNumbers.FB318.value}: Can not instantiate secure aggregation "
-                f"setup with argument {self.kwargs}. Error: {e}"
+                f"setup {element.name} for secagg_id="
+                f"{self.kwargs.get('secagg_id')}. Error: {e}"
             ) from e

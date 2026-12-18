@@ -1,6 +1,7 @@
 from unittest.mock import MagicMock
 
 import pytest
+
 from fedbiomed.common.constants import ErrorNumbers, PreprocType
 from fedbiomed.common.message import ErrorMessage, PreprocReply, PreprocRequest
 from fedbiomed.node.jobs import _preproc_job
@@ -178,7 +179,7 @@ def test_run_dataset_entry_not_dict(
     result = job.run()
 
     assert isinstance(result, ErrorMessage)
-    assert result.errnum == ErrorNumbers.FB326.value
+    assert result.errnum == ErrorNumbers.FB326.name
     assert "dataset" in (result.extra_msg or "").lower()
 
 
@@ -192,7 +193,7 @@ def test_run_preproc_not_allowed(preproc_job_args):
     result = job.run()
 
     assert isinstance(result, ErrorMessage)
-    assert result.errnum == ErrorNumbers.FB326.value
+    assert result.errnum == ErrorNumbers.FB326.name
     assert "not allowed" in result.extra_msg
 
 
@@ -209,7 +210,7 @@ def test_run_invalid_preproc_type(monkeypatch, preproc_job_args, preproc_step):
     result = job.run()
 
     assert isinstance(result, ErrorMessage)
-    assert result.errnum == ErrorNumbers.FB326.value
+    assert result.errnum == ErrorNumbers.FB326.name
     assert "invalid preproc_type" in result.extra_msg
 
 
@@ -230,7 +231,7 @@ def test_run_invalid_preproc_step(monkeypatch, preproc_job_args, preproc_type):
     result = job.run()
 
     assert isinstance(result, ErrorMessage)
-    assert result.errnum == ErrorNumbers.FB326.value
+    assert result.errnum == ErrorNumbers.FB326.name
     assert "invalid preproc_step" in result.extra_msg
 
 
@@ -249,7 +250,7 @@ def test_run_invalid_node_state_manager(
     result = job.run()
 
     assert isinstance(result, ErrorMessage)
-    assert result.errnum == ErrorNumbers.FB326.value
+    assert result.errnum == ErrorNumbers.FB326.name
     assert "node state manager" in result.extra_msg.lower()
 
 
@@ -280,7 +281,7 @@ def test_run_preprocreply_construction_failure(
     result = job.run()
 
     assert isinstance(result, ErrorMessage)
-    assert result.errnum == ErrorNumbers.FB326.value
+    assert result.errnum == ErrorNumbers.FB326.name
     assert "cannot build reply message" in result.extra_msg
 
 
@@ -294,7 +295,7 @@ def test_run_no_job_for_type(monkeypatch, preproc_job_args, preproc_type, prepro
     result = job.run()
 
     assert isinstance(result, ErrorMessage)
-    assert result.errnum == ErrorNumbers.FB326.value
+    assert result.errnum == ErrorNumbers.FB326.name
 
 
 def test_run_job_raises_exception(
@@ -315,4 +316,4 @@ def test_run_job_raises_exception(
     result = job.run()
 
     assert isinstance(result, ErrorMessage)
-    assert result.errnum == ErrorNumbers.FB326.value
+    assert result.errnum == ErrorNumbers.FB326.name

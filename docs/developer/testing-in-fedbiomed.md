@@ -161,6 +161,27 @@ Integration testing involves testing the interaction between software modules. I
 
 The environment and the API for integration tests are still in working process.
 
+## Functional Testing
+
+Functional tests drive a whole component through its real entry point and check what
+it answers. They live under `packages/fedbiomed/tests/functional/`. Today they cover
+the node: a real node (component directory, database, dataset and training plan
+managers, training, secure aggregation) runs behind an in-process fake researcher
+transport. They need no network, no running researcher and no e2e data. See the
+[functional tests README](https://github.com/fedbiomed/fedbiomed/blob/develop/packages/fedbiomed/tests/functional/README.md)
+for the harness and how to write a test.
+
+Every test there carries the `functional` marker. The unit run excludes them
+(`-m "not functional"`), and they run in their own tox environment:
+
+```sh
+tox -e py3.11-functional
+```
+
+In CI they run in the `Functional` job of the build test workflow, on the same
+operating systems and Python versions as the unit tests, with their own Codecov flag
+(`functional-<os>-py<version>`).
+
 ## End-to-End Testing
 
 End-to-end testing focuses on testing the entire system or application as a whole, ensuring that all components work together correctly. In the context of Fed-BioMed, end-to-end testing would involve testing the complete workflow and functionalities of the collaborative learning framework, including data collection, model training, aggregation, and evaluation.
