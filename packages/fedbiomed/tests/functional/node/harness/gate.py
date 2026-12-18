@@ -32,9 +32,14 @@ def new_gate() -> str:
 
 
 def wait(key: str) -> None:
-    """Called by the training plan: records that training started, then waits."""
+    """Signal that training started and wait for the test to open the gate.
+
+    Raises:
+        TimeoutError: The gate remained closed for the entire wait.
+    """
     _get(_entered, key).set()
-    _get(_gates, key).wait(MAX_WAIT)
+    if not _get(_gates, key).wait(MAX_WAIT):
+        raise TimeoutError(f"Training gate {key} did not open within {MAX_WAIT}s")
 
 
 def wait_entered(key: str, timeout: float) -> bool:

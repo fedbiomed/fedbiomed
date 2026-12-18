@@ -4,6 +4,7 @@ Every test gets its own node component, database and transport. The only part of
 the node replaced is its gRPC transport, by a `FakeResearcher`.
 """
 
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -17,6 +18,14 @@ from functional.node.harness.researcher import FakeResearcher
 from functional.node.harness.training_plans import TinyRegressionTP
 
 CSV_TAGS = ["functional", "csv"]
+
+NODE_CONFIG_PREFIXES = (
+    "FBM_DEFAULT_",
+    "FBM_SECURITY_",
+    "FBM_CERTIFICATE_",
+    "FBM_AUTHENTICATION_",
+    "FBM_SYSLOG_",
+)
 
 
 @pytest.fixture
@@ -36,6 +45,15 @@ def start_node(tmp_path, monkeypatch, researcher):
     started = []
 
     def _start(**security) -> RunningNode:
+        # Config reads environment overrides both at creation and on later lookups.
+        for key in list(os.environ):
+            if key.startswith(NODE_CONFIG_PREFIXES) or key in {
+                "FBM_RESEARCHER_IP",
+                "FBM_RESEARCHER_PORT",
+                "FBM_DEBUG",
+            }:
+                monkeypatch.delenv(key)
+
         running = RunningNode(
             str(tmp_path / "node"), researcher, security=security or None
         )

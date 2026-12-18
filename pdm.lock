@@ -4502,6 +4502,20 @@ files = [
 ]
 
 [[package]]
+name = "tinycss2"
+version = "1.5.1"
+requires_python = ">=3.10"
+summary = "A tiny CSS parser"
+groups = ["docs", "local"]
+dependencies = [
+    "webencodings>=0.4",
+]
+files = [
+    {file = "tinycss2-1.5.1-py3-none-any.whl", hash = "sha256:3415ba0f5839c062696996998176c4a3751d18b7edaaeeb658c9ce21ec150661"},
+    {file = "tinycss2-1.5.1.tar.gz", hash = "sha256:d339d2b616ba90ccce58da8495a78f46e55d4d25f9fd71dfd526f07e7d53f957"},
+]
+
+[[package]]
 name = "tinydb"
 version = "4.7.1"
 requires_python = ">=3.7,<4.0"

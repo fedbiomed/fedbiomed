@@ -22,6 +22,7 @@ from fedbiomed.common.training_plans import BaseTrainingPlan
 
 RESEARCHER_ID = "researcher-functional"
 EXPERIMENT_ID = "experiment-functional"
+EXPERIMENT_SEED = 42
 
 # Small enough for a round to take well under a second
 TRAINING_ARGS: Dict[str, Any] = {
@@ -107,6 +108,7 @@ def train(
     return TrainRequest(
         researcher_id=RESEARCHER_ID,
         experiment_id=experiment_id,
+        random_seed=EXPERIMENT_SEED,
         training_args=ta.dict(),
         training=training,
         model_args=model_args or {},
