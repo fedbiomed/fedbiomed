@@ -20,6 +20,13 @@ including `torch` and `sqlalchemy`.
 
 ## Running the tests
 
+If your shell has Fed-BioMed settings, run `tox -e py3.11-functional` from the
+repository root. The functional tox environment filters out those settings.
+
+**Before running pytest directly**, use a shell with no exported `FBM_*`
+environment variable. Each test creates a temporary node, but environment variables can
+override its configuration.
+
 From the repository root:
 
 ```sh
