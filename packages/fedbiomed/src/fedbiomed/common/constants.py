@@ -45,8 +45,14 @@ NODE_DYNAMIC_DATA_FOLDER = os.path.join(VAR_FOLDER_NAME, "data")
 DB_FOLDER_NAME = VAR_FOLDER_NAME
 """Directory/folder name where DB files are saved"""
 
+JOBS_FOLDER_NAME = os.path.join(VAR_FOLDER_NAME, "jobs")
+"""Directory/folder name where each job has its own workspace"""
+
 DB_PREFIX = "db_"
 """Prefix for database files name"""
+
+JOB_PREFIX = "job_"
+"""Prefix for job ID"""
 
 NODE_PREFIX = "node_"
 """Prefix for node ID"""
@@ -114,6 +120,7 @@ __secagg_element_version__ = FBM_Component_Version(
 __n2n_channel_element_version__ = FBM_Component_Version(
     "1"
 )  # format of n2n channels database elements
+__job_version__ = FBM_Component_Version("1")  # format of stored job payloads
 
 # Nota: for messaging protocol version, all changes should be a major version upgrade
 
