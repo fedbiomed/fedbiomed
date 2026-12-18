@@ -32,6 +32,7 @@ class NodeStateFileName(_BaseEnum):
     MODEL_WEIGHTS: str = "persistent_model_weights_%s_%s"
     PREPROC: str = "preproc_%s_%s"
     RANDOM_STATE: str = "random_state_%s_%s"
+    DATASET_SPLITS: str = "dataset_splits_%s_%s"
 
 
 class NodeStateManager:
