@@ -687,46 +687,40 @@ class Node:
                         )
 
     def _task_secagg_delete(self, msg: SecaggDeleteRequest) -> None:
-        """Parse a given secagg delete task message and execute secagg delete task.
+        """Delete a secure aggregation context or reply with a safe FB321 error.
 
         Args:
-            msg: `SecaggDeleteRequest` message object to parse
+            msg: Request identifying the context, element type and experiment.
         """
-
-        secagg_id = msg.secagg_id
-
-        reply = {
-            "node_id": self._node_id,
-            "node_name": self._node_name,
-            "researcher_id": msg.researcher_id,
-            "success": True,
-            "secagg_id": secagg_id,
-            "request_id": msg.request_id,
-        }
-
-        secagg_manager = SecaggManager(
-            db=self.config.getpath("default", "db"), element=msg.get_param("element")
-        )()
-
-        status = secagg_manager.remove(
-            secagg_id=secagg_id, experiment_id=msg.get_param("experiment_id")
-        )
-
-        if not status:
-            message = (
-                f"{ErrorNumbers.FB321.value}: no such secagg context "
-                f"element in node database for node_id={self._node_id} "
-                f"for hospital={self._node_name} "
-                f"secagg_id={secagg_id}"
+        try:
+            secagg_manager = SecaggManager(
+                db=self.config.getpath("default", "db"), element=msg.element
+            )()
+            removed = secagg_manager.remove(
+                secagg_id=msg.secagg_id, experiment_id=msg.experiment_id
             )
+        except FedbiomedError as exc:
+            logger.debug("Secure aggregation deletion failed: %s", exc)
+            removed = False
+
+        if not removed:
             return self.send_error(
-                extra_msg=message,
+                errnum=ErrorNumbers.FB321,
+                extra_msg="Could not delete the secure aggregation context.",
                 researcher_id=msg.researcher_id,
                 request_id=msg.request_id,
             )
 
-        return self._grpc_client.send(
-            SecaggDeleteReply(**{**reply, "msg": "Secagg context is deleted."})
+        self._grpc_client.send(
+            SecaggDeleteReply(
+                node_id=self._node_id,
+                node_name=self._node_name,
+                researcher_id=msg.researcher_id,
+                success=True,
+                secagg_id=msg.secagg_id,
+                request_id=msg.request_id,
+                msg="Secagg context is deleted.",
+            )
         )
 
     def _task_secagg(self, request: SecaggRequest) -> None:
@@ -1106,19 +1100,14 @@ class Node:
         """
         researcher_host = self.config.get("researcher", "ip")
         researcher_port = self.config.get("researcher", "port")
-        try:
-            connected = self.is_connected()
-        except Exception:
-            connected = False
-
+        # This can run on the gRPC loop itself. is_connected() waits on that loop.
         try:
             logger.debug(
-                "Preparing error reply errnum=%s req=%s researcher=%s broadcast=%s connected=%s destination=%s:%s msg_len=%d",
+                "Preparing error reply errnum=%s req=%s researcher=%s broadcast=%s destination=%s:%s msg_len=%d",
                 errnum.name,
                 request_id,
                 researcher_id,
                 broadcast,
-                connected,
                 researcher_host,
                 researcher_port,
                 len(extra_msg),
@@ -1154,12 +1143,11 @@ class Node:
             )
 
             logger.debug(
-                "Error reply dispatched errnum=%s req=%s researcher=%s broadcast=%s connected=%s",
+                "Error reply dispatched errnum=%s req=%s researcher=%s broadcast=%s",
                 errnum.name,
                 request_id,
                 researcher_id,
                 broadcast,
-                connected,
             )
         except Exception as e:
             logger.error(
