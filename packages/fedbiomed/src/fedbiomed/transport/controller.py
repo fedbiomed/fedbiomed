@@ -175,6 +175,8 @@ class GrpcController(GrpcAsyncTaskController):
     """
 
     _thread: Optional[threading.Thread] = None
+    # Leave time for the rest of the node's five-second shutdown window.
+    _CONNECTION_CHECK_TIMEOUT = 1.0
 
     def _run(self, on_finish: Callable) -> None:
         """Runs async task controller.
@@ -238,15 +240,15 @@ class GrpcController(GrpcAsyncTaskController):
         asyncio.run_coroutine_threadsafe(super().send(message, broadcast), self._loop)
 
     def is_connected(self) -> bool:
-        """ "Checks GrpcController is connected to any RPC client.
-
-        This method should only be called from different thread than the one that asyncio loop running in.
+        """Check the gRPC client tasks from outside the controller thread.
 
         Returns:
-            Connection status
+            True if all client tasks are running. False if the controller thread
+            stopped or the connection check timed out.
 
         Raises:
-            FedbiomedCommunicationError: node is not started
+            FedbiomedCommunicationError: The controller has not started or the
+                caller is running on its event loop thread.
         """
         if self._thread is None or not self._is_started.is_set():
             raise FedbiomedCommunicationError(
@@ -256,5 +258,16 @@ class GrpcController(GrpcAsyncTaskController):
         if not self._thread.is_alive():
             return False
 
+        if threading.current_thread() is self._thread:
+            raise FedbiomedCommunicationError(
+                f"{ErrorNumbers.FB628.value}: Cannot wait for a connection check "
+                "on the gRPC event loop thread."
+            )
+
         future = asyncio.run_coroutine_threadsafe(super().is_connected(), self._loop)
-        return future.result()
+        try:
+            return future.result(timeout=self._CONNECTION_CHECK_TIMEOUT)
+        except TimeoutError:
+            future.cancel()
+            logger.warning("Timed out checking the gRPC connection.")
+            return False
