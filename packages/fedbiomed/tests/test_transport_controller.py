@@ -1,4 +1,5 @@
 import asyncio
+import threading
 import unittest
 from unittest.mock import ANY, MagicMock, patch
 
@@ -166,9 +167,34 @@ class TestGrpcController(unittest.IsolatedAsyncioTestCase):
         # Sync mock so `super().is_connected()` does not create an un-awaited
         # coroutine when `run_coroutine_threadsafe` is mocked out.
         with patch(
-            "fedbiomed.transport.controller.GrpcAsyncTaskController.is_connected"
+            "fedbiomed.transport.controller.GrpcAsyncTaskController.is_connected",
+            new_callable=MagicMock,
         ):
             self.assertTrue(self.controller.is_connected())
+
+
+class TestGrpcConnectionCheck(unittest.IsolatedAsyncioTestCase):
+    """Run the controller on a real event loop without opening network connections."""
+
+    async def asyncSetUp(self):
+        self.controller = GrpcController("test-id", [], on_message=lambda msg: None)
+        self.controller._thread = threading.current_thread()
+        await GrpcAsyncTaskController.start(self.controller)
+
+    async def test_rejects_blocking_check_on_own_loop(self):
+        with self.assertRaisesRegex(FedbiomedCommunicationError, "event loop thread"):
+            self.controller.is_connected()
+
+    async def test_check_from_another_thread(self):
+        self.assertTrue(await asyncio.to_thread(self.controller.is_connected))
+
+    async def test_unresponsive_check_returns_false(self):
+        # Release the lock even if a regression removes the controller's timeout.
+        async with self.controller._clients_lock:
+            connected = await asyncio.wait_for(
+                asyncio.to_thread(self.controller.is_connected), timeout=5
+            )
+        self.assertFalse(connected)
 
 
 if __name__ == "__main__":  # pragma: no cover

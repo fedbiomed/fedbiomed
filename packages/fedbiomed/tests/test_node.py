@@ -18,7 +18,12 @@ from fedbiomed.common.constants import (
 )
 from fedbiomed.common.db import get_database
 from fedbiomed.common.db_entries import CertificateEntry
-from fedbiomed.common.exceptions import FedbiomedCertificateError, FedbiomedError
+from fedbiomed.common.exceptions import (
+    FedbiomedCertificateError,
+    FedbiomedCommunicationError,
+    FedbiomedError,
+    FedbiomedSecaggError,
+)
 from fedbiomed.common.message import (
     ErrorMessage,
     FARequest,
@@ -28,6 +33,7 @@ from fedbiomed.common.message import (
     PingRequest,
     PreprocRequest,
     SearchRequest,
+    SecaggDeleteReply,
     SecaggDeleteRequest,
     SecaggRequest,
     TrainingPlanStatusRequest,
@@ -83,6 +89,7 @@ tp_status_request = TrainingPlanStatusRequest(
 )
 
 secagg_delete_request = SecaggDeleteRequest(
+    request_id="request-delete",
     researcher_id="researcher_id_1234",
     secagg_id="my_test_secagg_id",
     element=0,
@@ -415,11 +422,26 @@ def test_node_on_message_train_logs_request_lifecycle(mocker, task_queue_add, no
 
 
 def test_node_on_message_normal_case_scenario_secagg_delete(mocker, node_env):
-    """Tests `on_message` method (normal case scenario), with secagg-delete command"""
-    skm = mocker.patch("fedbiomed.node.node.SecaggManager")
-    skm.return_value.return_value.remove.return_value = True
+    """A successful deletion confirms the requested context to the researcher."""
+    secagg_manager_factory = mocker.patch(
+        "fedbiomed.node.node.SecaggManager", autospec=True
+    )
+    manager = secagg_manager_factory.return_value.return_value
+    manager.remove.return_value = True
+
     node_env.node.on_message(secagg_delete_request.to_dict())
+
+    manager.remove.assert_called_once_with(
+        secagg_id=secagg_delete_request.secagg_id,
+        experiment_id=secagg_delete_request.experiment_id,
+    )
     node_env.grpc_send.assert_called_once()
+    reply = node_env.grpc_send.call_args.args[1]
+    assert isinstance(reply, SecaggDeleteReply)
+    assert reply.success
+    assert reply.researcher_id == secagg_delete_request.researcher_id
+    assert reply.request_id == secagg_delete_request.request_id
+    assert reply.secagg_id == secagg_delete_request.secagg_id
 
 
 def test_node_on_message_normal_case_scenario_search(node_env):
@@ -646,29 +668,32 @@ def test_node_start_messaging_normal_case_scenario(mocker, node_env):
 
 
 def test_node_send_error_logs_debug_context(mocker, node_env):
-    """Tests `send_error` emits the new debug traces before and after dispatch."""
+    """Error dispatch logs context without waiting on the gRPC event loop."""
 
     errnum = ErrorNumbers.FB100
     extra_msg = "this is a test_send_error"
     researcher_id = "researcher_id_1224"
     logger_debug = mocker.patch("fedbiomed.node.node.logger.debug")
     logger_error = mocker.patch("fedbiomed.node.node.logger.error")
+    is_connected = mocker.patch(
+        "fedbiomed.transport.controller.GrpcController.is_connected", autospec=True
+    )
 
     node_env.node.send_error(errnum, extra_msg, researcher_id)
 
+    is_connected.assert_not_called()
     node_env.grpc_send.assert_called_once()
     logger_error.assert_called_once()
 
     debug_calls = logger_debug.call_args_list
     assert any(
         call.args[0]
-        == "Preparing error reply errnum=%s req=%s researcher=%s broadcast=%s connected=%s destination=%s:%s msg_len=%d"
+        == "Preparing error reply errnum=%s req=%s researcher=%s broadcast=%s destination=%s:%s msg_len=%d"
         and call.args[1:]
         == (
             errnum.name,
             None,
             researcher_id,
-            False,
             False,
             "test",
             "5151",
@@ -679,10 +704,25 @@ def test_node_send_error_logs_debug_context(mocker, node_env):
     )
     assert any(
         call.args[0]
-        == "Error reply dispatched errnum=%s req=%s researcher=%s broadcast=%s connected=%s"
-        and call.args[1:] == (errnum.name, None, researcher_id, False, False)
+        == "Error reply dispatched errnum=%s req=%s researcher=%s broadcast=%s"
+        and call.args[1:] == (errnum.name, None, researcher_id, False)
         for call in debug_calls
     )
+
+
+def test_node_send_error_handles_unavailable_transport(mocker, node_env):
+    """A failed error dispatch is logged without escaping the message handler."""
+    node_env.grpc_send.side_effect = FedbiomedCommunicationError("transport stopped")
+    logger_error = mocker.patch("fedbiomed.node.node.logger.error")
+
+    node_env.node.send_error(
+        errnum=ErrorNumbers.FB321,
+        researcher_id=secagg_delete_request.researcher_id,
+        request_id=secagg_delete_request.request_id,
+    )
+
+    node_env.grpc_send.assert_called_once()
+    assert "Cannot send error message" in logger_error.call_args.args[0]
 
 
 def test_node_task_secagg(mocker, node_env):
@@ -708,30 +748,35 @@ def test_node_task_secagg_setup_failure_replies_with_an_error(mocker, node_env):
     assert isinstance(error, ErrorMessage)
 
 
-def test_node_task_secagg_delete(mocker, node_env):
-    """Tests `_task_secagg_delete` failure replies"""
+@pytest.mark.parametrize(
+    "element, removal",
+    [
+        pytest.param(0, False, id="missing"),
+        pytest.param(0, FedbiomedSecaggError("context mismatch"), id="incompatible"),
+        pytest.param(0, FedbiomedError("private database detail"), id="database"),
+        pytest.param(99, None, id="invalid_element"),
+    ],
+)
+def test_node_on_message_secagg_delete_failure(mocker, node_env, element, removal):
+    """All deletion failures return the same safe error with the request ID."""
+    request = replace(secagg_delete_request, element=element)
+    # An invalid element fails in the factory before it opens a database.
+    if removal is not None:
+        secagg_manager_factory = mocker.patch(
+            "fedbiomed.node.node.SecaggManager", autospec=True
+        )
+        manager = secagg_manager_factory.return_value.return_value
+        manager.remove.side_effect = [removal]
 
-    request = SecaggDeleteRequest(
-        protocol_version=str(__messaging_protocol_version__),
-        researcher_id="party1",
-        secagg_id="my_dummy_secagg_id",
-        request_id="request",
-        element=0,
-        experiment_id="my_test_experiment",
-    )
+    node_env.node.on_message(request.to_dict())
 
-    # Remove fails since there is no registry in DB
-    node_env.node._task_secagg_delete(request)
+    node_env.grpc_send.assert_called_once()
     error = node_env.grpc_send.call_args.args[1]
     assert isinstance(error, ErrorMessage)
-    node_env.grpc_send.reset_mock()
-
-    # Remove reports failure
-    skm = mocker.patch("fedbiomed.node.node.SecaggManager")
-    skm.return_value.return_value.remove.return_value = False
-    node_env.node._task_secagg_delete(request)
-    error = node_env.grpc_send.call_args.args[1]
-    assert isinstance(error, ErrorMessage)
+    assert error.errnum == ErrorNumbers.FB321.name
+    assert error.request_id == request.request_id
+    assert error.researcher_id == request.researcher_id
+    assert error.extra_msg == "Could not delete the secure aggregation context."
 
 
 def test_node_on_message_fa_request(mocker, node_env):

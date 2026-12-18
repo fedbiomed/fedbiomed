@@ -152,7 +152,12 @@ class GrpcAsyncTaskController:
             )
 
     async def is_connected(self) -> bool:
-        """Checks if there is running tasks"""
+        """Check whether all gRPC client tasks are still running.
+
+        Returns:
+            False if any task has finished, failed or been cancelled. True
+            otherwise, including when there are no tasks.
+        """
 
         async with self._clients_lock:
             tasks = [
@@ -175,6 +180,8 @@ class GrpcController(GrpcAsyncTaskController):
     """
 
     _thread: Optional[threading.Thread] = None
+    # Leave time for the rest of the node's five-second shutdown window.
+    _CONNECTION_CHECK_TIMEOUT = 1.0
 
     def _run(self, on_finish: Callable) -> None:
         """Runs async task controller.
@@ -238,15 +245,20 @@ class GrpcController(GrpcAsyncTaskController):
         asyncio.run_coroutine_threadsafe(super().send(message, broadcast), self._loop)
 
     def is_connected(self) -> bool:
-        """ "Checks GrpcController is connected to any RPC client.
+        """Check whether all gRPC client tasks are still running.
 
         This method should only be called from different thread than the one that asyncio loop running in.
 
+        A client task can keep running while the node reconnects to a researcher
+        after a disconnection or an RPC timeout.
+
         Returns:
-            Connection status
+            False if any client task has ended, the thread running the gRPC
+            event loop has stopped, or the check itself times out. True otherwise.
 
         Raises:
-            FedbiomedCommunicationError: node is not started
+            FedbiomedCommunicationError: The controller has not started or the
+                caller is on the thread running the gRPC event loop.
         """
         if self._thread is None or not self._is_started.is_set():
             raise FedbiomedCommunicationError(
@@ -256,5 +268,16 @@ class GrpcController(GrpcAsyncTaskController):
         if not self._thread.is_alive():
             return False
 
+        if threading.current_thread() is self._thread:
+            raise FedbiomedCommunicationError(
+                f"{ErrorNumbers.FB628.value}: Cannot wait for a connection check "
+                "on the gRPC event loop thread."
+            )
+
         future = asyncio.run_coroutine_threadsafe(super().is_connected(), self._loop)
-        return future.result()
+        try:
+            return future.result(timeout=self._CONNECTION_CHECK_TIMEOUT)
+        except TimeoutError:
+            future.cancel()
+            logger.warning("Timed out checking the gRPC connection.")
+            return False
