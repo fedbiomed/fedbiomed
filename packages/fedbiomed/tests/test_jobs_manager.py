@@ -296,7 +296,7 @@ def test_runner_success_saves_result_progress_and_events(store, router):
 def test_runner_sets_current_job(store, router):
     job = _running(store, "echo", {"x": 1})
 
-    outcome = JobRunner(store, router).execute(job, CancelToken())
+    outcome = JobRunner(store, router).execute(job, CancelToken(job["job_id"]))
 
     assert outcome.result == {"echo": {"x": 1}, "current": True}
 
@@ -304,7 +304,7 @@ def test_runner_sets_current_job(store, router):
 def test_runner_exception_fails(store, router):
     job = _running(store, "fail")
 
-    outcome = JobRunner(store, router).execute(job, CancelToken())
+    outcome = JobRunner(store, router).execute(job, CancelToken(job["job_id"]))
 
     assert outcome.status == JobStatus.FAILED
     assert outcome.error == "boom"
@@ -314,7 +314,7 @@ def test_runner_exception_fails(store, router):
 def test_runner_error_result_fails_and_keeps_result(store, router):
     job = _running(store, "error_result")
 
-    outcome = JobRunner(store, router).execute(job, CancelToken())
+    outcome = JobRunner(store, router).execute(job, CancelToken(job["job_id"]))
 
     assert outcome.status == JobStatus.FAILED
     assert outcome.error == "not ok"
@@ -324,7 +324,7 @@ def test_runner_error_result_fails_and_keeps_result(store, router):
 def test_runner_unknown_kind_fails(store, router):
     job = _running(store, "nope")
 
-    outcome = JobRunner(store, router).execute(job, CancelToken())
+    outcome = JobRunner(store, router).execute(job, CancelToken(job["job_id"]))
 
     assert outcome.status == JobStatus.FAILED
     assert "FB603" in outcome.error
@@ -347,7 +347,7 @@ def test_runner_base_exception_interrupts_and_reraises(store, router):
     job = _running(store, "interrupt")
 
     with pytest.raises(KeyboardInterrupt):
-        JobRunner(store, router).execute(job, CancelToken())
+        JobRunner(store, router).execute(job, CancelToken(job["job_id"]))
 
     assert store.get(job["job_id"])["status"] == "INTERRUPTED"
     assert current_job() is None
@@ -363,7 +363,7 @@ def test_runner_enters_wrap(store, router):
         seen.append(("exit", job["job_id"]))
 
     job = _running(store)
-    JobRunner(store, router, wrap=wrap).execute(job, CancelToken())
+    JobRunner(store, router, wrap=wrap).execute(job, CancelToken(job["job_id"]))
 
     assert seen == [("enter", job["job_id"]), ("exit", job["job_id"])]
 
@@ -372,7 +372,7 @@ def test_runner_late_finish_is_not_recorded(store, router):
     job = _running(store)
     store.finish(job["job_id"], JobStatus.INTERRUPTED)
 
-    outcome = JobRunner(store, router).execute(job, CancelToken())
+    outcome = JobRunner(store, router).execute(job, CancelToken(job["job_id"]))
 
     assert not outcome.recorded
     assert store.get(job["job_id"])["status"] == "INTERRUPTED"
