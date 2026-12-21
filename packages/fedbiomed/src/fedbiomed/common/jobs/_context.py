@@ -24,7 +24,7 @@ def cancel_message(job_id: str, source: Optional[str], reason: Optional[str]) ->
 class CancelToken:
     """Cancellation flag of a job, checked by the job at its checkpoints."""
 
-    def __init__(self, job_id: Optional[str] = None) -> None:
+    def __init__(self, job_id: Optional[str]) -> None:
         self._job_id = job_id
         self._event = threading.Event()
         self._lock = threading.Lock()
