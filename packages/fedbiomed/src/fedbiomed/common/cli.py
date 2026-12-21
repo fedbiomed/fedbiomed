@@ -24,9 +24,11 @@ from fedbiomed.common.certificate_manager import (
 )
 from fedbiomed.common.config import Config
 from fedbiomed.common.constants import (
+    VAR_FOLDER_NAME,
     ComponentType,
     __version__,
 )
+from fedbiomed.common.db_migrations.tinydb_to_sqlite import TinyDBMigration
 from fedbiomed.common.exceptions import FedbiomedError
 from fedbiomed.common.logger import logger
 from fedbiomed.common.utils import (
@@ -234,6 +236,43 @@ class CommonCLI:
             self._arg_parsers.update({arg_parser.__name__: p})
 
         self.initialize_certificate_parser()
+
+        migrate = self._subparsers.add_parser(
+            "migrate-tinydb",
+            help="Copies the databases of Fed-BioMed v6.5 and before into SQLite. "
+            "The old database files are kept.",
+        )
+        migrate.set_defaults(func=self._migrate_tinydb)
+
+    def _migrate_tinydb(self, _args: argparse.Namespace):
+        """Migrates the component's TinyDB databases into SQLite, prints the report."""
+        db_path = self.config.getpath("default", "db")
+        # Databases of the component before SQLite: its own, and its GUI's on a node
+        sources = [
+            f"{os.path.splitext(db_path)[0]}.json",
+            os.path.join(
+                self.config.root,
+                VAR_FOLDER_NAME,
+                f"gui_db_{self.config.get('default', 'id')}.json",
+            ),
+        ]
+        sources = [source for source in sources if os.path.isfile(source)]
+        if not sources:
+            print("No TinyDB database to migrate.")
+            return
+
+        migration = TinyDBMigration(db_path)
+        tables = {}
+        try:
+            for source in sources:
+                for table, rows in TinyDBMigration.read_tinydb(source).items():
+                    tables.setdefault(table, []).extend(rows)
+            migration.migrate(tables)
+        except FedbiomedError as e:
+            print(e)
+            sys.exit(1)
+        print(f"Migrated {', '.join(sources)}\n")
+        print(migration.format_report())
 
     def initialize_version(self):
         """Initializes argument parser for common options."""
