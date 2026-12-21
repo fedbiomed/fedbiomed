@@ -2,18 +2,16 @@
 with 200 rounds of training using also secure aggregation
 """
 
-import time
-
 import pytest
 from experiments.training_plans.sklearn import PerceptronTraining
+from fedbiomed.researcher.aggregators.fedavg import FedAverage
+from fedbiomed.researcher.federated_workflows import Experiment
 from helpers import (
     add_dataset_to_node,
     clear_experiment_data,
     generate_sklearn_classification_dataset,
+    researcher_requests,
 )
-
-from fedbiomed.researcher.aggregators.fedavg import FedAverage
-from fedbiomed.researcher.federated_workflows import Experiment
 
 
 # Set up nodes and start
@@ -38,8 +36,8 @@ def setup(federation):
 
         federation.start(nodes)
 
-        # Give some time to start nodes in parallel
-        time.sleep(30)
+        # Ten nodes starting in parallel on a CI runner can take more than 30s
+        researcher_requests([node.get("default", "id") for node in nodes], timeout=180)
 
         yield nodes
 
