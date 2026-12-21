@@ -9,6 +9,8 @@ from fedbiomed.node.training_plan_security_manager import TrainingPlanSecurityMa
 from flask import current_app
 from werkzeug.local import LocalProxy
 
+from .user_manager import UserManager
+
 
 def service_proxy(name):
     """Resolve a service for the current application without import-time I/O."""
@@ -16,13 +18,11 @@ def service_proxy(name):
 
 
 def init_services(app, config):
-    # `.db` imports `service_proxy` from this module
-    from .db import UserDatabase
-
-    users = UserDatabase(config["GUI_DB_PATH"])
-    users.add_default_admin_user(config.configuration.pop("DEFAULT_ADMIN_CREDENTIAL"))
+    users = UserManager(config["NODE_DB_PATH"])
+    admin = config.configuration.pop("DEFAULT_ADMIN_CREDENTIAL")
+    users.add_default_admin(admin["email"], admin["password"])
     app.extensions["node_api_services"] = {
-        "user_database": users,
+        "user_manager": users,
         "dataset_manager": DatasetManager(
             config["NODE_DB_PATH"],
             min_samples=config.node_config.getint("security", "minimum_samples"),
@@ -36,6 +36,8 @@ def init_services(app, config):
                 "security", "training_plan_approval"
             ),
         ),
-        "cache": FileSystemCache(str(Path(config["GUI_DB_PATH"]).parent / "api_cache")),
+        "cache": FileSystemCache(
+            str(Path(config["NODE_FEDBIOMED_ROOT"]) / "var" / "api_cache")
+        ),
         "repository_file_sizes": {},
     }

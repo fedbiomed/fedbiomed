@@ -8,7 +8,6 @@ import sys
 import pytest
 from fedbiomed_node_api import utils
 from fedbiomed_node_api.cache import RepositoryCache, cached
-from fedbiomed_node_api.db import UserDatabase
 from fedbiomed_node_api.schemas import AddDataSetRequest, ListDataFolder
 from fedbiomed_node_api.utils import file_stats, parse_size
 from jsonschema import ValidationError
@@ -59,17 +58,6 @@ def test_import_does_not_initialize_node(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     assert not (tmp_path / "missing").exists()
-
-
-def test_default_admin_creation_is_idempotent(tmp_path):
-    database = UserDatabase(str(tmp_path / "users.json"))
-    credential = {"email": "admin@example.org", "password": "Test1234"}
-    database.add_default_admin_user(credential)
-    database.add_default_admin_user(credential)
-    records = database.table("Users").all()
-    assert len(records) == 1
-    assert records[0]["user_email"] == credential["email"]
-    assert records[0]["password_hash"] != credential["password"]
 
 
 def test_repository_defaults_are_inserted():

@@ -4,8 +4,8 @@
 """Exercise full Node API workflows through the real application and node state."""
 
 import pytest
-from fedbiomed.common.constants import UserRequestStatus
 from fedbiomed.node.dataset_manager import DatasetManager
+from fedbiomed_node_api.db_entries import UserRequestEntry
 
 
 @pytest.fixture
@@ -82,8 +82,7 @@ def test_password_change_updates_login(client, normal_user, users):
     login = "/api/auth/token/login"
     response = client.post(login, json={"email": email, "password": "TestPass123"})
     assert response.status_code == 200
-    account = users.get(lambda user: user["user_id"] == normal_user["user_id"])
-    assert account["last_login"]
+    assert users.get_user(normal_user["user_id"])["last_login"]
     token = response.json["result"]["access_token"]
     updated = client.post(
         "/api/update-password",
@@ -144,7 +143,7 @@ def test_registration_review_controls_login(
     else:
         [request] = pending
         assert request["request_id"] == request_id
-        assert request["request_status"] == UserRequestStatus.REJECTED
+        assert request["request_status"] == UserRequestEntry.Status.REJECTED
 
     login = client.post(
         "/api/auth/token/login",

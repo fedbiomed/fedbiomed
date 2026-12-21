@@ -2,24 +2,18 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import pytest
-from fedbiomed.common.constants import UserRequestStatus, UserRoleType
-from fedbiomed_node_api.helpers.auth_helpers import set_password_hash
+from fedbiomed_node_api.db_entries import UserEntry, UserRequestEntry
 
 
 @pytest.fixture
-def pending_request(services, registration_form):
+def pending_request(users, registration_form):
     """Seed a new registration request for an admin route test."""
-    record = {
-        "request_id": "request_test",
-        "request_status": UserRequestStatus.NEW,
-        "user_email": registration_form["email"],
-        "user_name": registration_form["name"],
-        "user_surname": registration_form["surname"],
-        "user_role": UserRoleType.USER,
-        "password_hash": set_password_hash(registration_form["password"]),
-    }
-    services["user_database"].table("Requests").insert(record)
-    return record
+    return users.add_request(
+        registration_form["email"],
+        registration_form["password"],
+        registration_form["name"],
+        registration_form["surname"],
+    )
 
 
 def test_admin_creates_user(client, admin_headers, registration_form):
@@ -34,7 +28,7 @@ def test_admin_creates_user(client, admin_headers, registration_form):
     assert user["user_email"] == registration_form["email"]
     assert user["user_name"] == registration_form["name"]
     assert user["user_surname"] == registration_form["surname"]
-    assert user["user_role"] == UserRoleType.USER
+    assert user["user_role"] == UserEntry.Role.USER
 
 
 def test_admin_cannot_create_duplicate_user(
@@ -68,7 +62,7 @@ def test_admin_removes_user(client, admin_headers, normal_user):
     "method,path,extra",
     [
         ("DELETE", "remove", {}),
-        ("PATCH", "change-role", {"role": UserRoleType.USER}),
+        ("PATCH", "change-role", {"role": UserEntry.Role.USER}),
         ("PATCH", "reset-password", {}),
     ],
 )
@@ -89,14 +83,14 @@ def test_admin_cannot_modify_own_account(
 def test_admin_changes_role(client, admin_headers, normal_user):
     response = client.patch(
         "/api/admin/users/change-role",
-        json={"user_id": normal_user["user_id"], "role": UserRoleType.ADMIN},
+        json={"user_id": normal_user["user_id"], "role": UserEntry.Role.ADMIN},
         headers=admin_headers,
     )
 
     assert response.status_code == 200
     assert response.json["success"] is True
     assert response.json["result"] == {
-        "role": UserRoleType.ADMIN,
+        "role": UserEntry.Role.ADMIN,
         "email": normal_user["user_email"],
     }
 
@@ -124,7 +118,7 @@ def test_admin_lists_registration_requests(client, admin_headers, pending_reques
     [request] = response.json["result"]
     assert request["request_id"] == pending_request["request_id"]
     assert request["user_email"] == pending_request["user_email"]
-    assert request["request_status"] == UserRequestStatus.NEW
+    assert request["request_status"] == UserRequestEntry.Status.NEW
 
 
 def test_admin_approves_registration_request(client, admin_headers, pending_request):
@@ -141,6 +135,22 @@ def test_admin_approves_registration_request(client, admin_headers, pending_requ
     assert user["user_email"] == pending_request["user_email"]
 
 
+def test_approval_refuses_email_with_account(
+    client, admin_headers, users, pending_request
+):
+    users.add_user(pending_request["user_email"], "Other123", "Other", "User")
+
+    response = client.post(
+        "/api/admin/requests/approve",
+        json={"request_id": pending_request["request_id"]},
+        headers=admin_headers,
+    )
+
+    assert response.status_code == 409
+    assert response.json["message"] == "Email already present."
+    assert users.get_request(pending_request["request_id"])
+
+
 def test_admin_rejects_registration_request(client, admin_headers, pending_request):
     response = client.post(
         "/api/admin/requests/reject",
@@ -152,7 +162,7 @@ def test_admin_rejects_registration_request(client, admin_headers, pending_reque
     assert response.json["success"] is True
     request = response.json["result"]
     assert request["request_id"] == pending_request["request_id"]
-    assert request["request_status"] == UserRequestStatus.REJECTED
+    assert request["request_status"] == UserRequestEntry.Status.REJECTED
 
 
 @pytest.mark.parametrize("action", ["approve", "reject"])

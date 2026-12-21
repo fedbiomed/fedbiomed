@@ -1,51 +1,16 @@
 import re
 from functools import wraps
-from hashlib import sha512
 
-from fedbiomed.common.constants import UserRoleType
 from flask_jwt_extended import (
     get_jwt,
     verify_jwt_in_request,
 )
-from tinydb import Query
 
-from ..db import user_table
+from ..db_entries import UserEntry
+from ..services import service_proxy
 from ..utils import error
 
-query = Query()
-
-
-def set_password_hash(password: str) -> str:
-    """Method for setting password hash
-    Args:
-
-        password (str): Password of the user
-    """
-    return sha512(password.encode("utf-8")).hexdigest()
-
-
-def check_password_hash(password: str, user_password_hash: str) -> bool:
-    """Method used to compare password hashes.
-        Used to verify the user password
-    Args:
-
-        password (str): Password to compare against the user password hash
-        user_password_hash (str): User password hash
-    Returns:
-        True if the password hash matches the user password one
-        False otherwise
-    """
-    password_hash = sha512(password.encode("utf-8"))
-    return password_hash.hexdigest() == user_password_hash
-
-
-def get_user_by_email(user_email: str) -> str:
-    """Method used to retrieve a user from the database based on its email
-    Args:
-
-        user_email (str): The mail of the user to retrieve from the database
-    """
-    return user_table.get(query.user_email == user_email)
+user_manager = service_proxy("user_manager")
 
 
 def check_mail_format(user_mail: str) -> bool:
@@ -78,14 +43,14 @@ def admin_required(func):
         verify_jwt_in_request()
         claims = get_jwt()
 
-        user_from_db = user_table.get(query.user_id == claims["sub"])
+        user_from_db = user_manager.get_user(claims["sub"])
 
         if not user_from_db:
             return error("Can not check user role. Please contact system provider"), 400
 
         if (
-            claims["role"] == UserRoleType.ADMIN
-            and user_from_db["user_role"] == UserRoleType.ADMIN
+            claims["role"] == UserEntry.Role.ADMIN
+            and user_from_db["user_role"] == UserEntry.Role.ADMIN
         ):
             return func(*args, **kwargs)
         else:

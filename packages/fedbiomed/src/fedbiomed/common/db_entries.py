@@ -9,11 +9,16 @@ Each `*Entry` class maps a table; an instance is one row of it.
 
 from typing import Any
 
-from sqlalchemy import JSON, CheckConstraint
+from sqlalchemy import JSON, CheckConstraint, Enum
 from sqlalchemy.orm import Mapped, mapped_column
 
-from fedbiomed.common.constants import SecaggElementTypes
+from fedbiomed.common.constants import SecaggElementTypes, _BaseEnum
 from fedbiomed.common.db import DatabaseEntry
+
+
+def checked_enum(values: type[_BaseEnum]) -> Enum:
+    """Column type holding a value of `values`, checked by SQLite."""
+    return Enum(*values.list(), native_enum=False, create_constraint=True)
 
 
 class CertificateEntry(DatabaseEntry):
