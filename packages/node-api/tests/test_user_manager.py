@@ -1,4 +1,5 @@
 import pytest
+from fedbiomed.common.db import get_database
 from fedbiomed.common.exceptions import FedbiomedError
 from fedbiomed_node_api.db_entries import UserEntry, UserRequestEntry
 from fedbiomed_node_api.user_manager import UserManager
@@ -53,6 +54,21 @@ def test_password_hash_is_never_returned(manager, user, user_request):
     ]
 
     assert all("password_hash" not in row for row in rows)
+
+
+def test_passwords_are_stored_hashed(tmp_path):
+    """Accounts and requests never store the password itself."""
+    db_path = str(tmp_path / "node.sqlite")
+    manager = UserManager(db_path)
+    user = manager.add_user("user@example.org", "Pass1234", "Name", "Surname")
+    request = manager.add_request("new@example.org", "Pass1234", "New", "User")
+
+    with get_database(db_path).transaction() as session:
+        assert session.get(UserEntry, user["user_id"]).password_hash != "Pass1234"
+        assert (
+            session.get(UserRequestEntry, request["request_id"]).password_hash
+            != "Pass1234"
+        )
 
 
 @pytest.mark.parametrize(
