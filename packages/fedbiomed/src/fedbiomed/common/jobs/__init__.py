@@ -3,7 +3,27 @@
 
 """Job engine shared by the node and the researcher."""
 
+from ._context import CancelToken, JobContext, current_job, raise_if_cancelled
 from ._entry import JobEntry, JobEventEntry, JobStatus
+from ._manager import JobManager
+from ._router import JobRouter, JobType
+from ._runner import JobOutcome, JobRunner
 from ._store import JobStore
+from ._topics import JobTopic
 
-__all__ = ["JobEntry", "JobEventEntry", "JobStatus", "JobStore"]
+__all__ = [
+    "CancelToken",
+    "JobContext",
+    "JobEntry",
+    "JobEventEntry",
+    "JobManager",
+    "JobOutcome",
+    "JobRouter",
+    "JobRunner",
+    "JobStatus",
+    "JobStore",
+    "JobTopic",
+    "JobType",
+    "current_job",
+    "raise_if_cancelled",
+]
