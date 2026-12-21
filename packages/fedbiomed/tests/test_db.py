@@ -2,11 +2,12 @@ import inspect as pyinspect
 import sqlite3
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import fedbiomed.common.db as db_mod
 import pytest
-from fedbiomed.common.db import DatabaseEntry, get_database
+from fedbiomed.common.db import DatabaseEntry, get_database, utc_iso
 from fedbiomed.common.exceptions import FedbiomedError
 from sqlalchemy import JSON, delete, event, inspect, select, text, update
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -372,3 +373,21 @@ def test_transaction_starts_with_write_lock(database):
     finally:
         event.remove(engine, "before_cursor_execute", listener)
     assert statements[0] == "BEGIN IMMEDIATE"
+
+
+@pytest.mark.parametrize(
+    "moment",
+    [
+        datetime(2026, 12, 11, 10, 0, 0, 123456, tzinfo=timezone.utc),
+        datetime(2026, 12, 11, 11, 0, 0, tzinfo=timezone(timedelta(hours=1))),
+    ],
+    ids=["utc", "other zone"],
+)
+def test_date_value_is_the_utc_second(moment):
+    assert utc_iso(moment) == "2026-12-11T10:00:00Z"
+
+
+def test_date_value_defaults_to_now():
+    before = utc_iso(datetime.now(timezone.utc))
+
+    assert before <= utc_iso() <= utc_iso(datetime.now(timezone.utc))
