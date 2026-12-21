@@ -1,0 +1,592 @@
+import os
+import threading
+import time
+from contextlib import contextmanager
+
+import pytest
+
+from fedbiomed.common.exceptions import (
+    FedbiomedJobCancelledError,
+    FedbiomedTaskQueueError,
+)
+from fedbiomed.common.jobs import (
+    CancelToken,
+    JobManager,
+    JobRouter,
+    JobRunner,
+    JobStatus,
+    JobStore,
+    JobTopic,
+    JobType,
+    current_job,
+    raise_if_cancelled,
+)
+
+TIMEOUT = 5
+
+
+def _wait_for(predicate, timeout=TIMEOUT):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.01)
+    raise AssertionError("condition not met in time")
+
+
+# Job types
+
+
+class Echo(JobType):
+    kind = "echo"
+
+    def describe(self, request):
+        return {"keys": sorted(request)}
+
+    def run(self, ctx, request):
+        return {"echo": request, "current": current_job() is ctx}
+
+
+class LongEcho(Echo):
+    kind = "long_echo"
+    queue = "long"
+
+
+class Ping(JobType):
+    kind = "ping"
+    queue = "immediate"
+
+    def run(self, ctx, request):
+        return "pong"
+
+
+class Fail(JobType):
+    kind = "fail"
+
+    def run(self, ctx, request):
+        raise ValueError("boom")
+
+
+class ErrorResult(JobType):
+    kind = "error_result"
+
+    def run(self, ctx, request):
+        return {"ok": False}
+
+    def error_of(self, result):
+        return None if result["ok"] else "not ok"
+
+
+class SwallowCancel(JobType):
+    kind = "swallow"
+
+    def run(self, ctx, request):
+        try:
+            raise_if_cancelled()
+        except FedbiomedJobCancelledError:
+            return "swallowed"
+
+
+class Interrupt(JobType):
+    kind = "interrupt"
+
+    def run(self, ctx, request):
+        raise KeyboardInterrupt
+
+
+class Exit(JobType):
+    kind = "exit"
+
+    def run(self, ctx, request):
+        raise SystemExit
+
+
+class Progress(JobType):
+    kind = "progress"
+
+    def run(self, ctx, request):
+        ctx.report_progress(step=1)
+        ctx.publish("job.custom", {"a": 1})
+        with open(os.path.join(ctx.workdir, "scratch"), "w") as f:
+            f.write("x")
+        return ctx.workdir
+
+
+class Blocking(JobType):
+    """Runs until released, with a checkpoint at each step."""
+
+    kind = "blocking"
+    queue = "long"
+
+    def __init__(self):
+        self.started = threading.Event()
+        self.release = threading.Event()
+        self.ended = threading.Event()
+
+    def run(self, ctx, request):
+        self.started.set()
+        try:
+            while not self.release.is_set():
+                raise_if_cancelled()
+                time.sleep(0.01)
+            return "released"
+        finally:
+            self.ended.set()
+
+
+# Fixtures
+
+
+@pytest.fixture
+def store(node_db_path, tmp_path):
+    return JobStore(node_db_path, str(tmp_path / "var" / "jobs"))
+
+
+@pytest.fixture
+def blocking():
+    job_type = Blocking()
+    yield job_type
+    job_type.release.set()
+
+
+@pytest.fixture
+def router(blocking):
+    router = JobRouter()
+    for job_type in (
+        Echo(),
+        LongEcho(),
+        Ping(),
+        Fail(),
+        ErrorResult(),
+        SwallowCancel(),
+        Interrupt(),
+        Exit(),
+        Progress(),
+        blocking,
+    ):
+        router.add(job_type)
+    return router
+
+
+class Hooks:
+    def __init__(self):
+        self.submitted = []
+        self.done = {}
+
+    def on_submitted(self, job):
+        self.submitted.append(job)
+
+    def on_done(self, job, outcome):
+        self.done[job["job_id"]] = outcome
+
+    def wait_done(self, job_id):
+        _wait_for(lambda: job_id in self.done)
+        return self.done[job_id]
+
+
+@pytest.fixture
+def hooks():
+    return Hooks()
+
+
+@pytest.fixture
+def make_manager(store, router, hooks):
+    managers = []
+
+    def make(**kwargs):
+        kwargs.setdefault("slots", {"default": 1, "long": 1, "immediate": 1})
+        kwargs.setdefault("poll_interval", 0.05)
+        manager = JobManager(
+            store,
+            router,
+            on_submitted=hooks.on_submitted,
+            on_done=hooks.on_done,
+            **kwargs,
+        )
+        managers.append(manager)
+        return manager
+
+    yield make
+    for manager in managers:
+        manager.shutdown("test end")
+
+
+def _statuses(store, job_id):
+    return [
+        e["data"]["status"]
+        for e in store.events(job_id)
+        if e["topic"] == JobTopic.STATUS
+    ]
+
+
+def _running(store, kind="echo", payload=None):
+    return store.create(kind, payload or {}, status=JobStatus.RUNNING)
+
+
+# Router
+
+
+def test_router_add_get_has():
+    router = JobRouter()
+    echo = Echo()
+    router.add(echo)
+
+    assert router.has("echo")
+    assert not router.has("nope")
+    assert router.get("echo") is echo
+
+
+def test_router_refuses_duplicate_and_unknown_kinds():
+    router = JobRouter()
+    router.add(Echo())
+
+    with pytest.raises(FedbiomedTaskQueueError, match="FB603"):
+        router.add(Echo())
+    with pytest.raises(FedbiomedTaskQueueError, match="FB603"):
+        router.get("nope")
+
+
+# Context
+
+
+def test_checkpoint_outside_a_job_is_noop():
+    assert current_job() is None
+    raise_if_cancelled()
+
+
+def test_cancel_token_keeps_first_cancel():
+    token = CancelToken("job_1")
+    token.raise_if_cancelled()
+
+    token.cancel("researcher", "first")
+    token.cancel("node_cli", "second")
+
+    assert token.is_cancelled()
+    assert token.source() == "researcher"
+    with pytest.raises(
+        FedbiomedJobCancelledError, match="job_1 cancelled by researcher: first"
+    ):
+        token.raise_if_cancelled()
+
+
+# Runner
+
+
+def test_runner_success_saves_result_progress_and_events(store, router):
+    job = _running(store, "progress")
+
+    outcome = JobRunner(store, router).execute(job, CancelToken(job["job_id"]))
+
+    assert outcome.status == JobStatus.SUCCEEDED
+    assert outcome.recorded
+    row = store.get(job["job_id"])
+    assert row["status"] == "SUCCEEDED"
+    assert row["progress"] == {"step": 1}
+    assert store.load_result(job["job_id"]) == outcome.result
+    assert not os.path.exists(outcome.result)  # work/ removed
+    assert not os.path.exists(job["payload_path"])
+    assert [e["topic"] for e in store.events(job["job_id"])] == [
+        JobTopic.PROGRESS,
+        "job.custom",
+        JobTopic.STATUS,
+    ]
+    assert current_job() is None
+
+
+def test_runner_sets_current_job(store, router):
+    job = _running(store, "echo", {"x": 1})
+
+    outcome = JobRunner(store, router).execute(job, CancelToken())
+
+    assert outcome.result == {"echo": {"x": 1}, "current": True}
+
+
+def test_runner_exception_fails(store, router):
+    job = _running(store, "fail")
+
+    outcome = JobRunner(store, router).execute(job, CancelToken())
+
+    assert outcome.status == JobStatus.FAILED
+    assert outcome.error == "boom"
+    assert store.get(job["job_id"])["error"] == "boom"
+
+
+def test_runner_error_result_fails_and_keeps_result(store, router):
+    job = _running(store, "error_result")
+
+    outcome = JobRunner(store, router).execute(job, CancelToken())
+
+    assert outcome.status == JobStatus.FAILED
+    assert outcome.error == "not ok"
+    assert store.load_result(job["job_id"]) == {"ok": False}
+
+
+def test_runner_unknown_kind_fails(store, router):
+    job = _running(store, "nope")
+
+    outcome = JobRunner(store, router).execute(job, CancelToken())
+
+    assert outcome.status == JobStatus.FAILED
+    assert "FB603" in outcome.error
+
+
+def test_runner_cancel_wins_when_swallowed(store, router):
+    job = _running(store, "swallow")
+    token = CancelToken(job["job_id"])
+    token.cancel("node_cli", "stop")
+
+    outcome = JobRunner(store, router).execute(job, token)
+
+    assert outcome.status == JobStatus.CANCELLED
+    assert outcome.result is None
+    assert outcome.error == f"Job {job['job_id']} cancelled by node_cli: stop"
+    assert store.load_result(job["job_id"]) is None
+
+
+def test_runner_base_exception_interrupts_and_reraises(store, router):
+    job = _running(store, "interrupt")
+
+    with pytest.raises(KeyboardInterrupt):
+        JobRunner(store, router).execute(job, CancelToken())
+
+    assert store.get(job["job_id"])["status"] == "INTERRUPTED"
+    assert current_job() is None
+
+
+def test_runner_enters_wrap(store, router):
+    seen = []
+
+    @contextmanager
+    def wrap(job):
+        seen.append(("enter", job["job_id"]))
+        yield
+        seen.append(("exit", job["job_id"]))
+
+    job = _running(store)
+    JobRunner(store, router, wrap=wrap).execute(job, CancelToken())
+
+    assert seen == [("enter", job["job_id"]), ("exit", job["job_id"])]
+
+
+def test_runner_late_finish_is_not_recorded(store, router):
+    job = _running(store)
+    store.finish(job["job_id"], JobStatus.INTERRUPTED)
+
+    outcome = JobRunner(store, router).execute(job, CancelToken())
+
+    assert not outcome.recorded
+    assert store.get(job["job_id"])["status"] == "INTERRUPTED"
+
+
+# Manager
+
+
+def test_submit_runs_job_and_calls_hooks(make_manager, store, hooks):
+    manager = make_manager()
+    manager.start()
+
+    job_id = manager.submit("echo", {"x": 1}, request_id="req_1", owner_id="r1")
+    outcome = hooks.wait_done(job_id)
+
+    assert outcome.status == JobStatus.SUCCEEDED
+    assert outcome.result == {"echo": {"x": 1}, "current": True}
+    assert [j["job_id"] for j in hooks.submitted] == [job_id]
+    row = store.get(job_id)
+    assert row["meta"] == {"keys": ["x"]}
+    assert row["worker_id"].endswith(":fbm-job-default")
+    assert _statuses(store, job_id) == ["QUEUED", "RUNNING", "SUCCEEDED"]
+
+
+def test_accepts_and_submit_refusals(make_manager):
+    manager = make_manager(slots={"default": 1})
+
+    assert manager.accepts("echo")
+    assert not manager.accepts("nope")
+    with pytest.raises(FedbiomedTaskQueueError, match="FB603"):
+        manager.submit("nope", {})
+    with pytest.raises(FedbiomedTaskQueueError, match="queue 'immediate'"):
+        manager.submit("ping", {})
+
+
+@pytest.mark.parametrize("slots", [{}, {"default": 0}, {"default": "1"}])
+def test_invalid_slots_are_refused(store, router, slots):
+    with pytest.raises(FedbiomedTaskQueueError, match="FB603"):
+        JobManager(store, router, slots=slots)
+
+
+def test_immediate_lane_runs_while_long_lane_is_busy(make_manager, hooks, blocking):
+    manager = make_manager()
+    manager.start()
+
+    long_id = manager.submit("blocking", {})
+    assert blocking.started.wait(TIMEOUT)
+    ping_id = manager.submit("ping", {})
+
+    assert hooks.wait_done(ping_id).result == "pong"
+    assert long_id not in hooks.done
+
+    blocking.release.set()
+    assert hooks.wait_done(long_id).status == JobStatus.SUCCEEDED
+
+
+def test_cancel_queued_job(make_manager, store, hooks, blocking):
+    manager = make_manager()
+    manager.start()
+    manager.submit("blocking", {})
+    assert blocking.started.wait(TIMEOUT)
+    queued_id = manager.submit("long_echo", {})
+
+    job = manager.cancel(queued_id, source="node_gui", reason="no")
+
+    assert job["cancel_source"] == "node_gui"
+    outcome = hooks.done[queued_id]
+    assert outcome.status == JobStatus.CANCELLED
+    assert "cancelled by node_gui: no" in outcome.error
+    blocking.release.set()
+    _wait_for(lambda: len(hooks.done) == 2)
+    assert _statuses(store, queued_id) == ["QUEUED", "CANCELLED"]
+
+
+def test_cancel_running_job_stops_at_checkpoint(make_manager, store, hooks, blocking):
+    manager = make_manager()
+    manager.start()
+    job_id = manager.submit("blocking", {}, request_id="req_1", owner_id="r1")
+    assert blocking.started.wait(TIMEOUT)
+
+    assert manager.cancel(request_id="req_1", owner_id="r1", source="researcher")
+
+    outcome = hooks.wait_done(job_id)
+    assert outcome.status == JobStatus.CANCELLED
+    assert "cancelled by researcher" in outcome.error
+    topics = [e["topic"] for e in store.events(job_id)]
+    assert JobTopic.CANCEL_REQUESTED in topics
+
+
+def test_cancel_checks_owner(make_manager, store, blocking):
+    manager = make_manager()
+    manager.start()
+    job_id = manager.submit("blocking", {}, request_id="req_1", owner_id="r1")
+    assert blocking.started.wait(TIMEOUT)
+
+    assert (
+        manager.cancel(request_id="req_1", owner_id="r2", source="researcher") is None
+    )
+    assert store.get(job_id)["status"] == "RUNNING"
+
+
+def test_cancel_from_another_process_is_applied_by_loop(
+    make_manager, node_db_path, tmp_path, hooks, blocking
+):
+    manager = make_manager()
+    manager.start()
+    job_id = manager.submit("blocking", {})
+    assert blocking.started.wait(TIMEOUT)
+
+    cli = JobStore(node_db_path, str(tmp_path / "var" / "jobs"))
+    cli.request_cancel(job_id, source="node_cli", reason="operator")
+
+    outcome = hooks.wait_done(job_id)
+    assert outcome.status == JobStatus.CANCELLED
+    assert "cancelled by node_cli: operator" in outcome.error
+
+
+def test_wait_returns_outcome_of_submitted_job(make_manager):
+    manager = make_manager()
+    manager.start()
+
+    job_id = manager.submit("echo", {"x": 1})
+    outcome = manager.wait(job_id, timeout=TIMEOUT)
+
+    assert outcome.job_id == job_id
+    assert outcome.status == JobStatus.SUCCEEDED
+    assert outcome.result == {"echo": {"x": 1}, "current": True}
+    assert manager._waiters == {}
+
+
+def test_wait_on_ended_job_returns_at_once(make_manager, hooks):
+    manager = make_manager()
+    manager.start()
+    job_id = manager.submit("fail", {})
+    hooks.wait_done(job_id)
+
+    outcome = manager.wait(job_id, timeout=0)
+
+    assert outcome.status == JobStatus.FAILED
+    assert outcome.error == "boom"
+
+
+def test_wait_returns_on_cancel(make_manager, blocking):
+    manager = make_manager()
+    manager.start()
+    job_id = manager.submit("blocking", {})
+    assert blocking.started.wait(TIMEOUT)
+
+    threading.Timer(0.1, manager.cancel, (job_id,), {"source": "user"}).start()
+    outcome = manager.wait(job_id, timeout=TIMEOUT)
+
+    assert outcome.status == JobStatus.CANCELLED
+
+
+def test_wait_times_out(make_manager, blocking):
+    manager = make_manager()
+    manager.start()
+    job_id = manager.submit("blocking", {})
+
+    assert manager.wait(job_id, timeout=0.1) is None
+
+
+def test_wait_refuses_unknown_job(make_manager):
+    with pytest.raises(FedbiomedTaskQueueError, match="Unknown job"):
+        make_manager().wait("job_nope", timeout=0)
+
+
+def test_recover_publishes_final_status(make_manager, store):
+    job = store.create("echo", {})
+
+    jobs = make_manager().recover()
+
+    assert [j["job_id"] for j in jobs] == [job["job_id"]]
+    assert _statuses(store, job["job_id"]) == ["INTERRUPTED"]
+
+
+def test_shutdown_interrupts_running_jobs(make_manager, store, hooks, blocking):
+    manager = make_manager()
+    manager.start()
+    job_id = manager.submit("blocking", {})
+    assert blocking.started.wait(TIMEOUT)
+
+    manager.shutdown("node stopped")
+
+    row = store.get(job_id)
+    assert row["status"] == "INTERRUPTED"
+    assert row["error"] == "node stopped"
+    assert blocking.ended.wait(TIMEOUT)
+    time.sleep(0.1)
+    assert job_id not in hooks.done
+    with pytest.raises(FedbiomedTaskQueueError, match="shut down"):
+        manager.submit("echo", {})
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_dead_worker_is_restarted(make_manager, store, hooks):
+    manager = make_manager()
+    manager.start()
+
+    exit_id = manager.submit("exit", {})
+    _wait_for(lambda: store.get(exit_id)["status"] == "INTERRUPTED")
+    echo_id = manager.submit("echo", {})
+
+    assert hooks.wait_done(echo_id).status == JobStatus.SUCCEEDED
+
+
+def test_serve_runs_until_shutdown(make_manager, hooks):
+    manager = make_manager()
+    thread = threading.Thread(target=manager.serve, daemon=True)
+    thread.start()
+
+    job_id = manager.submit("echo", {})
+    assert hooks.wait_done(job_id).status == JobStatus.SUCCEEDED
+
+    manager.shutdown("done")
+    thread.join(TIMEOUT)
+    assert not thread.is_alive()
