@@ -6,9 +6,8 @@
 from hashlib import sha512
 from typing import Any, Dict, List, Optional
 
-from fedbiomed.common.db import DatabaseEntry, get_database
+from fedbiomed.common.db import DatabaseEntry, get_database, utc_iso
 from fedbiomed.common.logger import logger
-from fedbiomed.node.db_entries import utc_iso
 from sqlalchemy import select
 
 from .db_entries import UserEntry, UserRequestEntry

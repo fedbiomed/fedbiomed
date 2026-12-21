@@ -15,7 +15,7 @@ from fedbiomed.common.constants import (
     TrainingPlanApprovalStatus,
     TrainingPlanStatus,
 )
-from fedbiomed.common.db import get_database
+from fedbiomed.common.db import get_database, utc_iso
 from fedbiomed.common.exceptions import FedbiomedTrainingPlanSecurityManagerError
 from fedbiomed.common.logger import logger
 from fedbiomed.common.message import (
@@ -24,7 +24,7 @@ from fedbiomed.common.message import (
     TrainingPlanStatusReply,
     TrainingPlanStatusRequest,
 )
-from fedbiomed.node.db_entries import TrainingPlanEntry, utc_iso
+from fedbiomed.node.db_entries import TrainingPlanEntry
 
 
 class TrainingPlanSecurityManager:

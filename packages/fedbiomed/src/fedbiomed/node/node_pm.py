@@ -19,15 +19,11 @@ import psutil
 from sqlalchemy import delete, select
 
 from fedbiomed.common.constants import ErrorNumbers
-from fedbiomed.common.db import get_database
+from fedbiomed.common.db import get_database, utc_iso
 from fedbiomed.common.exceptions import FedbiomedError
 from fedbiomed.common.logger import DEFAULT_APPLICATION_LOG_FILE, logger
 from fedbiomed.node.config import NodeConfig
-from fedbiomed.node.db_entries import (
-    NodeConnectionStateEntry,
-    NodeProcessStateEntry,
-    utc_iso,
-)
+from fedbiomed.node.db_entries import NodeConnectionStateEntry, NodeProcessStateEntry
 from fedbiomed.node.node import Node
 from fedbiomed.transport.client import ClientStatus
 

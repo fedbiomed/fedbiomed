@@ -10,8 +10,7 @@ Each `*Entry` class maps a table; an instance is one row of it.
 import uuid
 
 from fedbiomed.common.constants import _BaseEnum
-from fedbiomed.common.db import DatabaseEntry
-from fedbiomed.common.db_entries import checked_enum
+from fedbiomed.common.db import DatabaseEntry, checked_enum
 from sqlalchemy import CheckConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
