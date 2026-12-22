@@ -45,7 +45,7 @@ class NodeStateManager:
     MODELS = (NodeStateEntry,)
 
     def __init__(self, dir: str, node_id: str, db_path: str):
-        """Initialize with the node's database, creating the missing `MODELS` tables.
+        """Initialize with the node's database.
 
         Args:
             dir: Root directory of the component
@@ -59,7 +59,6 @@ class NodeStateManager:
         self._state_id: Optional[str] = None
         self._previous_state_id: Optional[str] = None
         self._database = get_database(db_path)
-        self._database.create_tables(self.MODELS)
 
     @property
     def state_id(self) -> Optional[str]:

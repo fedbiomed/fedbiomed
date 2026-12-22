@@ -28,6 +28,7 @@ from sqlalchemy.orm import (
 )
 
 from fedbiomed.common.constants import ErrorNumbers, _BaseEnum
+from fedbiomed.common.db_migrations import upgrade_database
 from fedbiomed.common.exceptions import FedbiomedError
 from fedbiomed.common.logger import logger
 
@@ -91,8 +92,16 @@ def utc_iso(moment: Optional[datetime] = None) -> str:
 # One Database per process: a process only passes its component's path
 @cache
 def get_database(db_path: str) -> Database:
-    """The process's database of a component, at `db_path` with the `.sqlite` suffix."""
-    return Database(str(Path(db_path).with_suffix(".sqlite")))
+    """The process's database of a component, at `db_path` with the `.sqlite` suffix.
+
+    Creates the file, or upgrades it to the version the software needs.
+
+    Raises:
+        FedbiomedError: If the file cannot be used with this version of the software.
+    """
+    path = str(Path(db_path).with_suffix(".sqlite"))
+    upgrade_database(path)
+    return Database(path)
 
 
 class DatabaseEntry(MappedAsDataclass, DeclarativeBase, kw_only=True):

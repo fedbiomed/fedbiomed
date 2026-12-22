@@ -76,14 +76,13 @@ class JobStore:
     )
 
     def __init__(self, db_path: str, jobs_dir: str):
-        """Initialize with the component's database, creating the missing tables.
+        """Initialize with the component's database.
 
         Args:
             db_path: Path of the component's database file, as in its config.
             jobs_dir: Directory holding one workspace per job.
         """
         self._database = get_database(db_path)
-        self._database.create_tables(self.MODELS)
         self._jobs_dir = os.path.abspath(jobs_dir)
 
     # Files

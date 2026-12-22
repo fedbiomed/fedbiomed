@@ -2,6 +2,7 @@ import inspect as pyinspect
 import sqlite3
 import threading
 import time
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -349,8 +350,28 @@ def test_get_database_returns_one_instance_per_file(tmp_path):
 
 
 def test_get_database_uses_sqlite_file_next_to_db_path(tmp_path):
-    get_database(str(tmp_path / "db_node.json")).create_tables([Item])
+    get_database(str(tmp_path / "db_node.json"))
     assert (tmp_path / "db_node.sqlite").exists()
+
+
+def test_get_database_creates_the_tables(tmp_path):
+    database = get_database(str(tmp_path / "a.sqlite"))
+    assert {"Certificates", "Datasets", "Users", "alembic_version"} <= set(
+        inspect(database._engine).get_table_names()
+    )
+
+
+def test_get_database_refuses_an_unusable_file_until_it_is_replaced(tmp_path):
+    path = tmp_path / "a.sqlite"
+    with closing(sqlite3.connect(path)) as connection:
+        connection.execute("CREATE TABLE Unknown (id INTEGER)")
+
+    for _ in range(2):
+        with pytest.raises(FedbiomedError, match="FB634.*Unknown"):
+            get_database(str(path))
+
+    path.unlink()
+    get_database(str(path))
 
 
 def test_create_tables_creates_only_the_given_tables(database):

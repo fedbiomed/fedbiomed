@@ -23,21 +23,7 @@ def db_path(tmp_path):
 
 @pytest.fixture
 def database(db_path):
-    database = get_database(db_path)
-    database.create_tables(
-        [
-            DatasetEntry,
-            DynamicDatasetEntry,
-            DlpEntry,
-            DlbEntry,
-            ChannelEntry,
-            NodeStateEntry,
-            NodeProcessStateEntry,
-            NodeConnectionStateEntry,
-            TrainingPlanEntry,
-        ]
-    )
-    return database
+    return get_database(db_path)
 
 
 def _dataset(**kwargs):

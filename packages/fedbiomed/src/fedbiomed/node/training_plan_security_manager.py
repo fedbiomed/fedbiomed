@@ -46,7 +46,7 @@ class TrainingPlanSecurityManager:
         node_name: str,
         tp_approval: bool = False,
     ) -> None:
-        """Initialize with the node's database, creating the missing `MODELS` tables.
+        """Initialize with the node's database.
 
         Args:
             db: Path of the node's database file, as in its config.
@@ -60,7 +60,6 @@ class TrainingPlanSecurityManager:
 
         self._tp_approval = tp_approval
         self._database = get_database(db)
-        self._database.create_tables(self.MODELS)
 
     def _create_hash(self, source: str, from_string: bool = False):
         """Creates hash with given training plan

@@ -42,7 +42,7 @@ class DatasetManager:
     MODELS = (DatasetEntry, DynamicDatasetEntry, DlpEntry, DlbEntry)
 
     def __init__(self, db_path: str, min_samples: int = 0):
-        """Initialize with the node's database, creating the missing `MODELS` tables.
+        """Initialize with the node's database.
 
         Args:
             db_path: Path of the node's database file, as in its config.
@@ -50,7 +50,6 @@ class DatasetManager:
                 Defaults to 0 (no minimum enforced).
         """
         self._database = get_database(db_path)
-        self._database.create_tables(self.MODELS)
         self._min_samples = min_samples
 
     def validate_samples(self, n_samples: int) -> None:
