@@ -144,7 +144,7 @@ class DatabaseEntry(MappedAsDataclass, DeclarativeBase, kw_only=True):
             return cls(**{k: v for k, v in data.items() if v is not None})
         except TypeError as e:
             raise FedbiomedError(
-                f"{ErrorNumbers.FB634.value}: Invalid data input for "
+                f"{ErrorNumbers.FB634.value}: Invalid data input for table "
                 f"{cls.__tablename__}: {e}"
             ) from e
 
@@ -268,7 +268,7 @@ class DatabaseEntry(MappedAsDataclass, DeclarativeBase, kw_only=True):
         logger.debug(f"Database error: {reason}; statement: {context.statement}")
         compiled = getattr(context.execution_context, "compiled", None)
         table = getattr(getattr(compiled, "statement", None), "table", None)
-        where = f"{table.name}: " if table is not None else ""
+        where = f"table {table.name}: " if table is not None else ""
         raise FedbiomedError(f"{ErrorNumbers.FB634.value}: {where}{reason}") from reason
 
 

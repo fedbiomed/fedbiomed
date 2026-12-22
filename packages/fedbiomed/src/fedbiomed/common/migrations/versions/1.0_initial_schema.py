@@ -18,7 +18,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("component_id"),
     )
     op.create_table(
-        "ChannelManager",
+        "Channels",
         sa.Column("distant_node_id", sa.String(), nullable=False),
         sa.Column("local_key", sa.LargeBinary(), nullable=False),
         sa.Column("n2n_channel_version", sa.String(), nullable=False),
@@ -99,7 +99,7 @@ def upgrade() -> None:
     op.create_index("ix_Jobs_request_id", "Jobs", ["request_id"])
     op.create_index("ix_Jobs_status", "Jobs", ["status"])
     op.create_table(
-        "NodeConnectionState",
+        "NodeConnectionStates",
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("node_id", sa.String(), nullable=False),
         sa.Column("state", sa.String(), nullable=False),
@@ -118,7 +118,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_table(
-        "NodeProcessState",
+        "NodeProcessStates",
         sa.Column("node_id", sa.String(), nullable=False),
         sa.Column("node_name", sa.String(), nullable=False),
         sa.Column("state", sa.String(), nullable=False),
@@ -135,7 +135,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("node_id"),
     )
     op.create_table(
-        "Node_states",
+        "NodeStates",
         sa.Column("state_id", sa.String(), nullable=False),
         sa.Column("experiment_id", sa.String(), nullable=False),
         sa.Column("version_node_id", sa.String(), nullable=False),
@@ -143,7 +143,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("state_id"),
     )
     op.create_table(
-        "Requests",
+        "UserRequests",
         sa.Column("request_id", sa.String(), nullable=False),
         sa.Column("user_email", sa.String(), nullable=False),
         sa.Column("password_hash", sa.String(), nullable=False),
@@ -157,16 +157,16 @@ def upgrade() -> None:
                 "REJECTED",
                 native_enum=False,
                 create_constraint=True,
-                name="ck_Requests_request_status",
+                name="ck_UserRequests_request_status",
             ),
             nullable=False,
         ),
         sa.Column("creation_date", sa.String(), nullable=False),
-        sa.CheckConstraint("user_role IN (1, 2)", name="ck_Requests_user_role"),
+        sa.CheckConstraint("user_role IN (1, 2)", name="ck_UserRequests_user_role"),
         sa.PrimaryKeyConstraint("request_id"),
     )
     op.create_table(
-        "SecaggManager",
+        "SecaggElements",
         sa.Column("secagg_id", sa.String(), nullable=False),
         sa.Column("secagg_version", sa.String(), nullable=False),
         sa.Column("secagg_elem", sa.Integer(), nullable=False),
@@ -174,7 +174,7 @@ def upgrade() -> None:
         sa.Column("experiment_id", sa.String(), nullable=False),
         sa.Column("context", sa.JSON(), nullable=False),
         sa.CheckConstraint(
-            "secagg_elem IN (0, 1)", name="ck_SecaggManager_secagg_elem"
+            "secagg_elem IN (0, 1)", name="ck_SecaggElements_secagg_elem"
         ),
         sa.PrimaryKeyConstraint("secagg_id"),
     )

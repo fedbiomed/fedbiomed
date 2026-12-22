@@ -55,9 +55,9 @@ class UserRequestEntry(DatabaseEntry):
         NEW = "NEW"
         REJECTED = "REJECTED"
 
-    __tablename__ = "Requests"
+    __tablename__ = "UserRequests"
     __table_args__ = (
-        CheckConstraint(UserEntry.ROLE_CHECK, name="ck_Requests_user_role"),
+        CheckConstraint(UserEntry.ROLE_CHECK, name="ck_UserRequests_user_role"),
     )
     __sensitive_fields__ = ("password_hash",)
 

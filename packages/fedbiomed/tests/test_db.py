@@ -155,7 +155,7 @@ def test_database_error_keeps_reason_and_logs_statement_without_parameters(
             session.add(Item.from_dict(_item(name="other-hidden-value")))
 
     message = str(error.value)
-    assert message.startswith("FB634: Database error: TestItems: ")
+    assert message.startswith("FB634: Database error: table TestItems: ")
     assert "UNIQUE constraint failed: TestItems.item_id" in message
     assert "INSERT" not in message
     (logged,) = debug
