@@ -22,6 +22,7 @@ from ._secagg_utils import (
     quantize,
     reverse_quantize,
 )
+from ._tinydb_migration import migrate_tinydb
 from ._utils import (
     compute_dot_product,
     convert_iterator_to_list_of_python_floats,
@@ -68,6 +69,8 @@ __all__ = [
     "multiply",
     "divide",
     "reverse_quantize",
+    # _tinydb_migration
+    "migrate_tinydb",
     # _versions
     "raise_for_version_compatibility",
     "__default_version__",

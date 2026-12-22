@@ -21,6 +21,7 @@ from fedbiomed.common.exceptions import FedbiomedConfigurationError
 from fedbiomed.common.logger import SYSLOG_FACILITY_MAP, logger
 from fedbiomed.common.utils import (
     create_fedbiomed_setup_folders,
+    migrate_tinydb,
     raise_for_version_compatibility,
     read_file,
 )
@@ -315,6 +316,13 @@ class Config(metaclass=ABCMeta):
             self.read()
             # Provide migration
             self.migrate()
+            # Here, as every way to start a component loads its configuration
+            # before opening its database
+            migrate_tinydb(
+                root=self.root,
+                component_id=self.get("default", "id"),
+                db_path=self.getpath("default", "db"),
+            )
 
             logger.security_event(
                 operation="config_load_existing",

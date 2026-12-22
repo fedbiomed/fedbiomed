@@ -3,21 +3,27 @@
 
 """Copies the TinyDB databases of Fed-BioMed v6.5 and before into SQLite.
 
+Run by a component that finds its TinyDB files, before it opens its database.
 Best effort: a row that cannot be migrated is skipped and reported. The TinyDB
-files are only read, and rows already in the SQLite database are never changed.
+files are only read, and an existing SQLite file is never changed.
+
+Usage: python tinydb_to_sqlite.py SQLITE_FILE TINYDB_FILE [TINYDB_FILE ...]
 """
 
+import argparse
 import base64
 import dataclasses
 import json
+import os
+import sqlite3
+import sys
+from contextlib import closing
 from datetime import datetime, timezone
+from tempfile import TemporaryDirectory
 from typing import Any, Callable
 
-from sqlalchemy import func, inspect, select
-from sqlalchemy.exc import SQLAlchemyError
-
 from fedbiomed.common.constants import ErrorNumbers
-from fedbiomed.common.db import DatabaseEntry, get_database
+from fedbiomed.common.db import DatabaseEntry, get_database, utc_iso
 from fedbiomed.common.db_entries import CertificateEntry, SecaggEntry
 from fedbiomed.common.exceptions import FedbiomedError
 from fedbiomed.node.db_entries import (
@@ -29,8 +35,9 @@ from fedbiomed.node.db_entries import (
     NodeConnectionStateEntry,
     NodeStateEntry,
     TrainingPlanEntry,
-    utc_iso,
 )
+from sqlalchemy import func, inspect, select
+from sqlalchemy.exc import SQLAlchemyError
 
 
 @dataclasses.dataclass
@@ -47,7 +54,7 @@ class TableReport:
 class TinyDBMigration:
     """Best-effort copy of a component's TinyDB tables into its SQLite database."""
 
-    # SQLite model of each TinyDB table, the GUI's apart
+    # SQLite model of each TinyDB table: the names are those in the old files, keep them
     TABLE_MODELS = {
         "Dlbs": DlbEntry,
         "Dlps": DlpEntry,
@@ -61,8 +68,9 @@ class TinyDBMigration:
         "NodeConnectionState": NodeConnectionStateEntry,
         "NodeConnectionStateHistory": NodeConnectionStateEntry,
     }
+    # TinyDB tables of the GUI, whose models are in an optional package
     GUI_TABLES = ("Users", "Requests")
-    # Tables that have no SQLite equivalent, with the reason
+    # TinyDB tables that are not migrated, with the reason
     DROPPED_TABLES = {
         "NodeProcessState": "the node records its state again when it starts",
         "NodeProcessStateHistory": "no longer kept",
@@ -84,7 +92,8 @@ class TinyDBMigration:
         """
         try:
             with open(path, encoding="utf-8") as file:
-                content = json.load(file)
+                # TinyDB leaves the file empty until a first row is written
+                content = json.loads(file.read() or "{}")
         except (OSError, ValueError) as e:
             raise FedbiomedError(
                 f"{ErrorNumbers.FB634.value}: Cannot read TinyDB file {path}"
@@ -108,12 +117,15 @@ class TinyDBMigration:
         """Migrates the TinyDB `tables`, parents before the rows that refer to them.
 
         Raises:
-            FedbiomedError: a table to migrate into already holds rows, or the GUI
-                tables need a package that is not installed. Nothing is migrated.
+            FedbiomedError: the GUI tables need a package that is not installed.
         """
         tables = dict(tables)
         models = {**self.TABLE_MODELS, **self._gui_models(tables)}
-        self._prepare({models[table] for table in tables if table in models})
+        targets = {models[table] for table in tables if table in models}
+        if targets & {DatasetEntry, DynamicDatasetEntry}:
+            # Their foreign keys need these tables, even without rows to migrate
+            targets |= {DlpEntry, DatasetEntry}
+        self._database.create_tables(list(targets))
 
         for table, reason in self.DROPPED_TABLES.items():
             if table in tables:
@@ -121,6 +133,7 @@ class TinyDBMigration:
                     read=len(tables.pop(table)), note=f"not migrated: {reason}"
                 )
 
+        # From a TinyDB table, by name, to the SQLite table of a model
         self._copy(tables, "Dlbs", DlbEntry, self._wrap_dlb)
         self._copy(tables, "Dlps", DlpEntry)
         dataset_ids = self._copy(tables, "Datasets", DatasetEntry)
@@ -133,6 +146,8 @@ class TinyDBMigration:
         self._migrate_connection_states(tables)
         for table in self.GUI_TABLES:
             self._copy(tables, table, models.get(table), self._gui_dates)
+        if "Users" in self.report:
+            self._note_missing_admin(models["Users"])
 
         for table, rows in tables.items():
             if rows:
@@ -168,28 +183,23 @@ class TinyDBMigration:
         except ImportError as e:
             raise FedbiomedError(
                 f"{ErrorNumbers.FB634.value}: The GUI database needs the "
-                "fedbiomed-node-api package to be migrated. Nothing was migrated."
+                "fedbiomed-node-api package to be migrated. Nothing was migrated. "
+                "Install it with `pip install fedbiomed[node-api]`."
             ) from e
         return {"Users": UserEntry, "Requests": UserRequestEntry}
 
-    def _prepare(self, models: set[type[DatabaseEntry]]) -> None:
-        """Creates the missing tables, and refuses a database that holds rows in them.
-
-        Raises:
-            FedbiomedError: a table to migrate into already holds rows.
-        """
-        self._database.create_tables(list(models))
+    def _note_missing_admin(self, users: type[DatabaseEntry]) -> None:
+        """Reports when no admin account was migrated: the GUI then adds its default."""
         with self._database.transaction() as session:
-            filled = sorted(
-                model.__tablename__
-                for model in models
-                if session.scalar(select(func.count()).select_from(model))
+            admins = session.scalar(
+                select(func.count())
+                .select_from(users)
+                .where(users.user_role == users.Role.ADMIN.value)
             )
-        if filled:
-            raise FedbiomedError(
-                f"{ErrorNumbers.FB634.value}: The SQLite database already holds rows "
-                f"in {', '.join(filled)}. Nothing was migrated. Remove the SQLite "
-                "file, then run the migration again."
+        if not admins:
+            self.report["Users"].note = (
+                "no admin account was migrated: the GUI creates the default one "
+                "from config_gui.ini"
             )
 
     def _copy(
@@ -359,3 +369,46 @@ class TinyDBMigration:
                 read=len(current),
                 note="not migrated: same state as the newest history row",
             )
+
+
+def main() -> None:
+    """Migrates the TinyDB files given on the command line and prints the report."""
+    parser = argparse.ArgumentParser(
+        description="Copies the TinyDB databases of a component into SQLite."
+    )
+    parser.add_argument("database", help="SQLite file to create for the component")
+    parser.add_argument(
+        "sources",
+        nargs="+",
+        help="TinyDB files of the component: its own and, on a node, its GUI's",
+    )
+    args = parser.parse_args()
+
+    tables = {}
+    try:
+        for source in args.sources:
+            for table, rows in TinyDBMigration.read_tinydb(source).items():
+                tables.setdefault(table, []).extend(rows)
+
+        # Built aside, so that an interrupted migration leaves no database behind
+        with TemporaryDirectory(dir=os.path.dirname(args.database)) as folder:
+            building = os.path.join(folder, "db.sqlite")
+            migration = TinyDBMigration(building)
+            migration.migrate(tables)
+            # Marks the database as migrated, for the component to check
+            with closing(sqlite3.connect(building)) as connection:
+                connection.execute("PRAGMA user_version = 1")
+            if os.path.exists(args.database):
+                raise FedbiomedError(
+                    f"{ErrorNumbers.FB634.value}: {args.database} already exists. "
+                    "Nothing was migrated."
+                )
+            os.replace(building, args.database)
+    except FedbiomedError as e:
+        sys.exit(str(e))
+    print(f"Migrated {', '.join(args.sources)}\n")
+    print(migration.format_report())
+
+
+if __name__ == "__main__":
+    main()
