@@ -39,6 +39,10 @@ members = [
     "packages/node-ui",
 ]
 
+# Used by developers to write database revisions
+[tool.alembic]
+script_location = "%(here)s/packages/fedbiomed/src/fedbiomed/common/migrations"
+
 [tool.pytest.ini_options]
 tmp_path_retention_policy = "none"
 
