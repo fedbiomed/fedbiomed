@@ -1,11 +1,153 @@
 # This file is originally part of Fed-BioMed
 # SPDX-License-Identifier: Apache-2.0
 
-"""Payloads exchanged by the researcher user API"""
+"""Request and payload schemas for the federation server's researcher API.
 
-from typing import List, Optional
+A job request adds a (job) kind field to select the corresponding payload model.
+"""
 
-from pydantic import BaseModel, Field
+from typing import Annotated, Literal, TypeAlias
+
+from pydantic import BaseModel, ConfigDict, Field
+
+_NonBlank: TypeAlias = Annotated[str, Field(pattern=r"\S")]
+"""A string containing at least one non-whitespace character."""
+
+_DatasetIds: TypeAlias = Annotated[
+    dict[_NonBlank, _NonBlank],
+    Field(min_length=1, description="One dataset ID per participating node ID."),
+]
+"""A non-empty mapping of node IDs to dataset IDs.
+
+The keys identify the participating nodes, while the values identify
+the dataset selected on each node.
+"""
+
+
+class _RequestModel(BaseModel):
+    """Reject unknown fields and implicit type conversions on all request bodies."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+###### Request payloads
+
+
+class PingPayload(_RequestModel):
+    """Ping all online nodes with an empty payload."""
+
+
+class NodeSelectionPayload(_RequestModel):
+    """Omit the node filter to query all known nodes."""
+
+    nodes: Annotated[list[_NonBlank], Field(min_length=1)] | None = None
+
+
+class DatasetListPayload(NodeSelectionPayload):
+    """List datasets on the selected nodes."""
+
+
+class DatasetSearchPayload(NodeSelectionPayload):
+    """Match datasets carrying all requested tags. An empty list matches all.
+
+    Tags commonly start with a hash, so the direct search route accepts
+    them in the request body to avoid URL escaping.
+    """
+
+    tags: list[_NonBlank] = Field(default_factory=list)
+
+
+class TrainingPlanApprovalPayload(NodeSelectionPayload):
+    """Submit a training plan for approval on the selected nodes."""
+
+    training_plan: _NonBlank
+    description: _NonBlank
+
+
+class TrainingPlanStatusPayload(NodeSelectionPayload):
+    """Check a training plan's approval status on the selected nodes."""
+
+    training_plan: _NonBlank
+
+
+class FederatedAnalyticsPayload(_RequestModel):
+    """Run analytics on datasets already identified by the researcher."""
+
+    dataset_ids: _DatasetIds
+    state_id: _NonBlank | None = None
+
+
+class PreprocessingPayload(_RequestModel):
+    """Preprocess one selected dataset per node."""
+
+    dataset_ids: _DatasetIds
+    state_id: _NonBlank | None = None
+
+
+class FederatedTrainingPayload(_RequestModel):
+    """Train on one selected dataset per node."""
+
+    dataset_ids: _DatasetIds
+    state_id: _NonBlank | None = None
+
+
+###### Job requests
+
+
+class PingJobRequest(_RequestModel):
+    kind: Literal["ping"]
+    payload: PingPayload
+
+
+class ListJobRequest(_RequestModel):
+    kind: Literal["list"]
+    payload: DatasetListPayload
+
+
+class SearchJobRequest(_RequestModel):
+    kind: Literal["search"]
+    payload: DatasetSearchPayload
+
+
+class ApprovalJobRequest(_RequestModel):
+    kind: Literal["training_plan_approval"]
+    payload: TrainingPlanApprovalPayload
+
+
+class StatusJobRequest(_RequestModel):
+    kind: Literal["training_plan_status"]
+    payload: TrainingPlanStatusPayload
+
+
+class AnalyticsJobRequest(_RequestModel):
+    kind: Literal["analytics"]
+    payload: FederatedAnalyticsPayload
+
+
+class PreprocessingJobRequest(_RequestModel):
+    kind: Literal["preprocessing"]
+    payload: PreprocessingPayload
+
+
+class TrainingJobRequest(_RequestModel):
+    kind: Literal["training"]
+    payload: FederatedTrainingPayload
+
+
+JobRequest: TypeAlias = Annotated[
+    PingJobRequest
+    | ListJobRequest
+    | SearchJobRequest
+    | ApprovalJobRequest
+    | StatusJobRequest
+    | AnalyticsJobRequest
+    | PreprocessingJobRequest
+    | TrainingJobRequest,
+    Field(discriminator="kind"),
+]
+
+
+###### Server and node status responses
 
 
 class TransportStatus(BaseModel):
@@ -48,19 +190,3 @@ class NodeInfo(BaseModel):
 
     node_id: str
     status: str
-
-
-class DatasetSearchQuery(BaseModel):
-    """What to look for when searching the datasets of the federation.
-
-    Sent as a body rather than as query parameters because Fed-BioMed tags
-    conventionally start with `#`, which a query string would have to escape.
-
-    Attributes:
-        tags: Tags a dataset has to carry all of. An empty list matches every
-            dataset, which is what the nodes answer to a tag-less search.
-        nodes: Nodes to question. Questions every known node when omitted.
-    """
-
-    tags: List[str] = Field(default_factory=list)
-    nodes: Optional[List[str]] = None
