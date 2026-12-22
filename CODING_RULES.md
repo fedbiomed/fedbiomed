@@ -213,6 +213,17 @@ The node, the CLI and the GUI share one SQLite file, and a transaction locks the
 - keep transactions short: no slow work (dataset loading, training, network calls, waiting for user input) inside a `with self._database.transaction()` block
 - do slow work before or between transactions
 
+### database migrations
+
+Databases already deployed must follow every change of a table.
+
+- a change to a table defined by an `*Entry` model comes with a revision, in the same pull request
+- the revision is **minor** if it can run on a hospital's data without asking anyone, **major** otherwise or in doubt
+- a major revision waits for the next major release; a hotfix contains no revision
+- never edit a revision merged into `develop`: correct it with a new one
+
+See [Database migrations](docs/developer/database-migrations.md) for the complete rules and how to write a revision.
+
 ## Docstrings writing rules
 
 - use [google style docstrings](https://github.com/google/styleguide/blob/gh-pages/pyguide.md#38-comments-and-docstrings)

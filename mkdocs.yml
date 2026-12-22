@@ -181,6 +181,7 @@ nav:
       - "Development Environment": "./developer/development-environment.md"
       - "Testing in Fed-BioMed": "./developer/testing-in-fedbiomed.md"
       - "RPC Protocol and Messages": "./developer/messaging.md"
+      - "Database Migrations": "./developer/database-migrations.md"
       - "Federated Analytics": "./developer/federated-analytics.md"
       - "Managing Nodes": "./developer/managing_nodes.md"
   - "FAQ & Troubleshooting": "./support/troubleshooting.md"

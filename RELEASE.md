@@ -48,6 +48,8 @@ This workflow will block the release if the aforementioned checks fail to preven
 
 Update dependency lock files where applicable and verify that the release candidate passes the required tests.
 
+Check the [database revisions](docs/developer/database-migrations.md#which-release-can-contain-it) added since the last release: a new major database version requires a major release (eg `v7.0.0`). If there is one, put what node operators have to do at the top of the release entry in `CHANGELOG.md`.
+
 - set the release version tag for the release (or use this tag directly in commands)
 ```bash
 export RELEASE_TAG=v6.1.0
@@ -207,7 +209,7 @@ Hotfix principle: follow the [gitflow](https://www.atlassian.com/git/tutorials/c
 
 ## create hotfix + create version tag
 
-- apply the changes for the hotfix
+- apply the changes for the hotfix. They must not change the database tables: a hotfix contains no [database revision](docs/developer/database-migrations.md#which-release-can-contain-it)
 
 - in the `hotfix/$HOTFIX_NAME` branch, do the hotfix time updates:
   * `CHANGELOG.md`
