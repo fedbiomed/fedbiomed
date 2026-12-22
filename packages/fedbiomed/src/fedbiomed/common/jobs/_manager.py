@@ -6,12 +6,13 @@
 import os
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from fedbiomed.common.constants import ErrorNumbers
 from fedbiomed.common.exceptions import FedbiomedTaskQueueError
 from fedbiomed.common.jobs._context import CancelToken, cancel_message
 from fedbiomed.common.jobs._entry import JobStatus
+from fedbiomed.common.jobs._events import EventBus
 from fedbiomed.common.jobs._router import JobRouter, JobType
 from fedbiomed.common.jobs._runner import (
     JobOutcome,
@@ -37,6 +38,7 @@ class JobManager:
         store: JobStore,
         router: JobRouter,
         *,
+        events: Optional[EventBus] = None,
         slots: Optional[Dict[str, int]] = None,
         wrap: Optional[Wrap] = None,
         on_submitted: Optional[Callable[[dict], None]] = None,
@@ -48,6 +50,8 @@ class JobManager:
         Args:
             store: Store of the jobs.
             router: Job types by kind.
+            events: Bus the job events go through; written straight to `store`
+                if None. The manager does not close it.
             slots: Number of worker threads per queue; `{"default": 1}` if None.
             wrap: Context manager factory entered around each job, given its row.
             on_submitted: Called with the row of each submitted job.
@@ -67,15 +71,16 @@ class JobManager:
         self._on_submitted = on_submitted
         self._on_done = on_done
         self._poll_interval = poll_interval
-        self._publish = store_publisher(store)
+        self._events = events
+        self._publish = events.publish if events else store_publisher(store)
         self._runner = JobRunner(store, router, publish=self._publish, wrap=wrap)
 
         self._lock = threading.Lock()
         self._stopped = threading.Event()
         self._stop_reason: Optional[str] = None
         self._wake = {queue: threading.Event() for queue in slots}
-        # Tokens of the jobs running in this process
-        self._tokens: Dict[str, CancelToken] = {}
+        # Row and token of the jobs running in this process
+        self._tokens: Dict[str, Tuple[dict, CancelToken]] = {}
         self._workers: Dict[str, threading.Thread] = {}
         # Events of the `wait` calls, by job id
         self._waiters: Dict[str, List[threading.Event]] = {}
@@ -245,8 +250,8 @@ class JobManager:
             tokens = dict(self._tokens)
         for wake in self._wake.values():
             wake.set()
-        for job_id, token in tokens.items():
-            self._interrupt(job_id, token)
+        for job, token in tokens.values():
+            self._interrupt(job, token)
 
     def _raise_if_stopped(self) -> None:
         if self._stopped.is_set():
@@ -276,11 +281,11 @@ class JobManager:
         job_id = job["job_id"]
         token = CancelToken(job_id)
         with self._lock:
-            self._tokens[job_id] = token
+            self._tokens[job_id] = (job, token)
             stopped = self._stopped.is_set()
         try:
             if stopped:
-                self._interrupt(job_id, token)
+                self._interrupt(job, token)
                 return JobOutcome(job_id, JobStatus.INTERRUPTED, recorded=False)
             return self._runner.execute(job, token)
         finally:
@@ -288,16 +293,12 @@ class JobManager:
                 self._tokens.pop(job_id, None)
             self._notify(job_id)
 
-    def _interrupt(self, job_id: str, token: CancelToken) -> None:
+    def _interrupt(self, job: dict, token: CancelToken) -> None:
         """Ends a running job `INTERRUPTED` at shutdown."""
+        job_id = job["job_id"]
         token.cancel("shutdown", self._stop_reason)
         if self._store.finish(job_id, JobStatus.INTERRUPTED, error=self._stop_reason):
-            publish_status(
-                self._publish,
-                {"job_id": job_id},
-                JobStatus.INTERRUPTED,
-                self._stop_reason,
-            )
+            publish_status(self._publish, job, JobStatus.INTERRUPTED, self._stop_reason)
         self._notify(job_id)
 
     def _apply_cancel(self, job: dict) -> None:
@@ -312,9 +313,9 @@ class JobManager:
                 self._done(job, JobOutcome(job_id, JobStatus.CANCELLED, error=error))
             return
         with self._lock:
-            token = self._tokens.get(job_id)
-        if token is not None:
-            token.cancel(source, reason)
+            running = self._tokens.get(job_id)
+        if running is not None:
+            running[1].cancel(source, reason)
 
     def _notify(self, job_id: str) -> None:
         """Wakes the `wait` calls of a job that ended."""
@@ -325,6 +326,11 @@ class JobManager:
     def _done(self, job: dict, outcome: JobOutcome) -> None:
         if self._on_done is None:
             return
+        # The job's events reach the subscribers before its reply
+        if self._events is not None and not self._events.flush(job["job_id"]):
+            logger.warning(
+                f"Events of job {job['job_id']} not flushed before its reply"
+            )
         try:
             self._on_done(job, outcome)
         except Exception as e:

@@ -467,12 +467,19 @@ class JobStore:
 
     # Events
 
-    def add_events(self, events: List[dict]) -> None:
-        """Saves events: dicts with `topic`, and optionally `job_id`, `data`, `created_at`."""
+    def add_events(self, events: List[dict]) -> List[int]:
+        """Saves events: dicts with `topic`, and optionally `job_id`, `data`, `created_at`.
+
+        Returns:
+            The `event_id` of each saved event, in order.
+        """
         if not events:
-            return
+            return []
         with self._database.transaction() as session:
-            session.add_all(JobEventEntry.from_dict(e) for e in events)
+            entries = [JobEventEntry.from_dict(e) for e in events]
+            session.add_all(entries)
+            session.flush()
+            return [e.event_id for e in entries]
 
     def events(
         self, job_id: Optional[str], after_id: Optional[int] = None
