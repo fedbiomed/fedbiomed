@@ -87,11 +87,13 @@ Every upgrade, minor or major:
 
 If a step fails, the file keeps its previous content and version, and the component does not start.
 
-There is no downgrade. To go back, restore the copy and install the previous Fed-BioMed version.
+There is no downgrade: the operator [restores the copy](../user-guide/deployment/versions.md#going-back-to-the-previous-version).
 
 ## Change a table
 
-1. Change the `*Entry` model. Constraints are named automatically, except a `CheckConstraint` written as text: name it `ck_<table>_<subject>`. An unnamed `CHECK` is lost when SQLite rebuilds the table.
+1. Change the `*Entry` model.
+    - Name a `CheckConstraint` written as text `ck_<table>_<subject>`; other constraints are named automatically. SQLite changes most tables by rebuilding them, which loses an unnamed `CHECK`.
+    - Add a new module containing models to the lists in `migrations/env.py` and `packages/node-api/tests/test_database_schema.py`. Otherwise its tables are never created, and no test fails.
 2. Choose minor or major, and state the reason in the pull request.
 3. From the repository root, create the revision with the next version as id. It is written in `fedbiomed/common/migrations/versions/`:
 
@@ -100,9 +102,11 @@ There is no downgrade. To go back, restore the copy and install the previous Fed
     alembic -x database=/tmp/dev.sqlite revision --autogenerate --rev-id 1.1 -m "add dataset owner"
     ```
 
-    The first command creates a development database at the latest version, which the second one compares with the models.
-4. Review what Alembic generated. It does not detect changes in `CHECK` constraints, which include the values of an enum. It also leaves out the name of the `CHECK` of a new `sa.Enum`: add `name="ck_<table>_<column>"`. After a table rebuild, check that its indexes are still there.
-5. Test the upgrade from the previous version on a file that contains rows, and check that they are kept.
+    The first command creates a development database at the latest version, which the second one compares with the models. Use a new file each time.
+4. Complete what Alembic generated. A unit test compares the result with the models. Alembic misses:
+    - changes in `CHECK` constraints, which include the values of an enum
+    - the name of the `CHECK` of a new `sa.Enum`: add `name="ck_<table>_<column>"`
+5. In `packages/fedbiomed/tests/test_db_migrations.py`, test that the upgrade keeps the rows of a file at the previous version.
 6. Add the version to [Versions](../user-guide/deployment/versions.md) and to `CHANGELOG.md`. For a major version, describe what the operator has to do.
 
 Rules for revisions:

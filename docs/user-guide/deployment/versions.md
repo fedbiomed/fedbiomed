@@ -35,8 +35,8 @@ is equivalent to a major change.
 Each node and researcher keeps its data in one SQLite file, which records its own version. After installing another
 Fed-BioMed release:
 
-- different **minor** version: the database is upgraded automatically when the component starts
-- different **major** version: the component does not start until you upgrade the database
+- database older by a **minor** version: it is upgraded automatically when the component starts
+- database older by a **major** version: the component does not start until you upgrade the database
 - database newer than the installed release: the component does not start. Install the release that last used it, or
   [go back](#going-back-to-the-previous-version)
 
@@ -51,7 +51,7 @@ Major versions only come with major Fed-BioMed releases. The release notes descr
     fedbiomed node -p <node-directory> database status
     ```
 
-3. Upgrade, then start the component again:
+3. Upgrade, then start the component again. The command asks for confirmation, and refuses while the node runs:
 
     ```bash
     fedbiomed node -p <node-directory> database upgrade
@@ -59,15 +59,14 @@ Major versions only come with major Fed-BioMed releases. The release notes descr
 
 For a researcher, use `fedbiomed researcher -p <researcher-directory>`.
 
-In a Docker container, the container keeps running although the node does not start. Upgrade from inside, then restart
-the container:
+A Docker container keeps running although its node does not start. Upgrade from inside, then restart it:
 
 ```bash
 docker exec -it -u fedbiomed <my-node-name> fedbiomed node -p /fbm-node database upgrade
 docker restart <my-node-name>
 ```
 
-If an upgrade fails, the database is left unchanged.
+If an upgrade fails, the database is left unchanged and the error gives the reason.
 
 ### Going back to the previous version
 

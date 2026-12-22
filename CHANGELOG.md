@@ -2,7 +2,7 @@
 
 ## Next release
 
-- The database of a node or a researcher now has a version, starting at 1.0. Minor versions are applied automatically when the component starts, after a copy of the database. Major versions only come with major releases, and wait for the operator to run the new `database upgrade` command; `database status` shows what is needed. See [Component database](./docs/user-guide/deployment/versions.md#component-database).
+- Add versions to the node and researcher databases, starting at 1.0. Minor upgrades are automatic; major ones only come with major releases and need the new `database upgrade` command. `database status` shows what is needed. See [Component database](./docs/user-guide/deployment/versions.md#component-database).
 
 ## 2026-11-26 version 6.5.1
 
