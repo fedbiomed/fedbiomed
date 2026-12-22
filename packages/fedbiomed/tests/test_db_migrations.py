@@ -186,6 +186,16 @@ def test_rebuilding_a_table_keeps_the_rows_referring_to_it(db_path, add_revision
     assert _execute(db_path, "SELECT job_id FROM JobEvents") == [("job_1",)]
 
 
+def test_rebuilding_a_table_keeps_its_constraints(db_path, add_revision):
+    """They would be lost without a name."""
+    add_revision("1.1", REBUILD_JOBS)
+
+    upgrade_database(db_path)
+
+    with pytest.raises(sqlite3.IntegrityError, match="ck_Jobs_status"):
+        _execute(db_path, "UPDATE Jobs SET status = 'unknown'")
+
+
 def test_major_version_waits_for_the_operator(db_path, add_revision, events):
     """The minor versions before it wait too."""
     add_revision("1.1", ADD_COLUMN)

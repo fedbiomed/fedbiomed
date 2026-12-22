@@ -88,7 +88,7 @@ There is no downgrade. To go back, restore the copy and install the previous Fed
 
 ## Change a table
 
-1. Change the `*Entry` model. Name every constraint: an unnamed `CHECK` is lost when SQLite rebuilds the table.
+1. Change the `*Entry` model. Constraints are named automatically, except a `CheckConstraint` written as text: name it `ck_<table>_<subject>`. An unnamed `CHECK` is lost when SQLite rebuilds the table.
 2. Choose minor or major, and state the reason in the pull request.
 3. From the repository root, create the revision with the next version as id. It is written in `fedbiomed/common/migrations/versions/`:
 
@@ -98,7 +98,7 @@ There is no downgrade. To go back, restore the copy and install the previous Fed
     ```
 
     The first command creates a development database at the latest version, which the second one compares with the models.
-4. Review what Alembic generated. It does not detect changes in `CHECK` constraints, which include the values of an enum. After a table rebuild, check that its indexes are still there.
+4. Review what Alembic generated. It does not detect changes in `CHECK` constraints, which include the values of an enum. It also leaves out the name of the `CHECK` of a new `sa.Enum`: add `name="ck_<table>_<column>"`. After a table rebuild, check that its indexes are still there.
 5. Test the upgrade from the previous version on a file that contains rows, and check that they are kept.
 6. Add the version to [Versions](../user-guide/deployment/versions.md) and to `CHANGELOG.md`. For a major version, describe what the operator has to do.
 

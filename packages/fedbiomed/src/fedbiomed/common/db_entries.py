@@ -35,7 +35,8 @@ class SecaggEntry(DatabaseEntry):
     __tablename__ = "SecaggManager"
     __table_args__ = (
         CheckConstraint(
-            f"secagg_elem IN ({', '.join(str(e.value) for e in SecaggElementTypes)})"
+            f"secagg_elem IN ({', '.join(str(e.value) for e in SecaggElementTypes)})",
+            name="ck_SecaggManager_secagg_elem",
         ),
     )
     __sensitive_fields__ = ("context",)

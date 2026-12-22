@@ -47,13 +47,14 @@ def upgrade() -> None:
                 "none",
                 native_enum=False,
                 create_constraint=True,
+                name="ck_Dlps_target_dataset_type",
             ),
             nullable=False,
         ),
         sa.Column("loading_blocks", sa.JSON(), nullable=False),
         sa.Column("key_paths", sa.JSON(), nullable=False),
         sa.PrimaryKeyConstraint("dlp_id"),
-        sa.UniqueConstraint("dlp_name"),
+        sa.UniqueConstraint("dlp_name", name="uq_Dlps_dlp_name"),
     )
     op.create_table(
         "Jobs",
@@ -71,6 +72,7 @@ def upgrade() -> None:
                 "INTERRUPTED",
                 native_enum=False,
                 create_constraint=True,
+                name="ck_Jobs_status",
             ),
             nullable=False,
         ),
@@ -150,11 +152,17 @@ def upgrade() -> None:
         sa.Column("user_role", sa.Integer(), nullable=False),
         sa.Column(
             "request_status",
-            sa.Enum("NEW", "REJECTED", native_enum=False, create_constraint=True),
+            sa.Enum(
+                "NEW",
+                "REJECTED",
+                native_enum=False,
+                create_constraint=True,
+                name="ck_Requests_request_status",
+            ),
             nullable=False,
         ),
         sa.Column("creation_date", sa.String(), nullable=False),
-        sa.CheckConstraint("user_role IN (1, 2)"),
+        sa.CheckConstraint("user_role IN (1, 2)", name="ck_Requests_user_role"),
         sa.PrimaryKeyConstraint("request_id"),
     )
     op.create_table(
@@ -165,7 +173,9 @@ def upgrade() -> None:
         sa.Column("parties", sa.JSON(), nullable=False),
         sa.Column("experiment_id", sa.String(), nullable=False),
         sa.Column("context", sa.JSON(), nullable=False),
-        sa.CheckConstraint("secagg_elem IN (0, 1)"),
+        sa.CheckConstraint(
+            "secagg_elem IN (0, 1)", name="ck_SecaggManager_secagg_elem"
+        ),
         sa.PrimaryKeyConstraint("secagg_id"),
     )
     op.create_table(
@@ -179,7 +189,11 @@ def upgrade() -> None:
         sa.Column(
             "training_plan_type",
             sa.Enum(
-                "requested", "registered", native_enum=False, create_constraint=True
+                "requested",
+                "registered",
+                native_enum=False,
+                create_constraint=True,
+                name="ck_TrainingPlans_training_plan_type",
             ),
             nullable=False,
         ),
@@ -191,6 +205,7 @@ def upgrade() -> None:
                 "Pending",
                 native_enum=False,
                 create_constraint=True,
+                name="ck_TrainingPlans_training_plan_status",
             ),
             nullable=False,
         ),
@@ -199,8 +214,8 @@ def upgrade() -> None:
         sa.Column("researcher_id", sa.String(), nullable=True),
         sa.Column("notes", sa.String(), nullable=True),
         sa.PrimaryKeyConstraint("training_plan_id"),
-        sa.UniqueConstraint("hash"),
-        sa.UniqueConstraint("name"),
+        sa.UniqueConstraint("hash", name="uq_TrainingPlans_hash"),
+        sa.UniqueConstraint("name", name="uq_TrainingPlans_name"),
     )
     op.create_table(
         "Users",
@@ -212,9 +227,9 @@ def upgrade() -> None:
         sa.Column("user_role", sa.Integer(), nullable=False),
         sa.Column("creation_date", sa.String(), nullable=False),
         sa.Column("last_login", sa.String(), nullable=True),
-        sa.CheckConstraint("user_role IN (1, 2)"),
+        sa.CheckConstraint("user_role IN (1, 2)", name="ck_Users_user_role"),
         sa.PrimaryKeyConstraint("user_id"),
-        sa.UniqueConstraint("user_email"),
+        sa.UniqueConstraint("user_email", name="uq_Users_user_email"),
     )
     op.create_table(
         "Datasets",
@@ -233,6 +248,7 @@ def upgrade() -> None:
                 "none",
                 native_enum=False,
                 create_constraint=True,
+                name="ck_Datasets_data_type",
             ),
             nullable=False,
         ),
@@ -243,10 +259,7 @@ def upgrade() -> None:
         sa.Column("dtypes", sa.JSON(), nullable=True),
         sa.Column("dataset_parameters", sa.JSON(), nullable=True),
         sa.Column("dlp_id", sa.String(), nullable=True),
-        sa.ForeignKeyConstraint(
-            ["dlp_id"],
-            ["Dlps.dlp_id"],
-        ),
+        sa.ForeignKeyConstraint(["dlp_id"], ["Dlps.dlp_id"], name="fk_Datasets_dlp_id"),
         sa.PrimaryKeyConstraint("dataset_id"),
     )
     op.create_table(
@@ -256,7 +269,12 @@ def upgrade() -> None:
         sa.Column("job_id", sa.String(), nullable=True),
         sa.Column("data", sa.JSON(), nullable=True),
         sa.Column("created_at", sa.String(), nullable=False),
-        sa.ForeignKeyConstraint(["job_id"], ["Jobs.job_id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(
+            ["job_id"],
+            ["Jobs.job_id"],
+            ondelete="CASCADE",
+            name="fk_JobEvents_job_id",
+        ),
         sa.PrimaryKeyConstraint("event_id"),
     )
     op.create_index("ix_JobEvents_job_id", "JobEvents", ["job_id"])
@@ -286,21 +304,25 @@ def upgrade() -> None:
                 "none",
                 native_enum=False,
                 create_constraint=True,
+                name="ck_DynamicDatasets_data_type",
             ),
             nullable=True,
         ),
         sa.Column("description", sa.String(), nullable=True),
         sa.Column("dataset_parameters", sa.JSON(), nullable=True),
         sa.CheckConstraint(
-            "(parent_dataset_id IS NULL) <> (parent_dynamic_id IS NULL)"
+            "(parent_dataset_id IS NULL) <> (parent_dynamic_id IS NULL)",
+            name="ck_DynamicDatasets_one_parent",
         ),
         sa.ForeignKeyConstraint(
             ["parent_dataset_id"],
             ["Datasets.dataset_id"],
+            name="fk_DynamicDatasets_parent_dataset_id",
         ),
         sa.ForeignKeyConstraint(
             ["parent_dynamic_id"],
             ["DynamicDatasets.dataset_id"],
+            name="fk_DynamicDatasets_parent_dynamic_id",
         ),
         sa.PrimaryKeyConstraint("dataset_id"),
     )

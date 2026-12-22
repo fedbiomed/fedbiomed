@@ -68,7 +68,10 @@ class DynamicDatasetEntry(DatabaseEntry):
 
     __tablename__ = "DynamicDatasets"
     __table_args__ = (
-        CheckConstraint("(parent_dataset_id IS NULL) <> (parent_dynamic_id IS NULL)"),
+        CheckConstraint(
+            "(parent_dataset_id IS NULL) <> (parent_dynamic_id IS NULL)",
+            name="ck_DynamicDatasets_one_parent",
+        ),
     )
 
     dataset_id: Mapped[str] = mapped_column(
