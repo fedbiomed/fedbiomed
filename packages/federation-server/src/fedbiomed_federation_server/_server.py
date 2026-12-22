@@ -15,7 +15,6 @@ reply.
 from typing import Optional
 
 import uvicorn
-
 from fedbiomed.common.constants import ErrorNumbers
 from fedbiomed.common.exceptions import FedbiomedResearcherServerError
 from fedbiomed.common.logger import logger
