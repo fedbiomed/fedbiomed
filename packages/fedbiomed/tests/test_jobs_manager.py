@@ -11,6 +11,7 @@ from fedbiomed.common.exceptions import (
 )
 from fedbiomed.common.jobs import (
     CancelToken,
+    EventBus,
     JobManager,
     JobRouter,
     JobRunner,
@@ -112,6 +113,14 @@ class Progress(JobType):
         return ctx.workdir
 
 
+class JobLog(JobType):
+    kind = "job_log"
+
+    def run(self, ctx, request):
+        ctx.publish(JobTopic.LOG_SCALAR, {"loss": 0.5})
+        return "done"
+
+
 class Blocking(JobType):
     """Runs until released, with a checkpoint at each step."""
 
@@ -162,6 +171,7 @@ def router(blocking):
         Interrupt(),
         Exit(),
         Progress(),
+        JobLog(),
         blocking,
     ):
         router.add(job_type)
@@ -191,7 +201,7 @@ def hooks():
 
 @pytest.fixture
 def make_manager(store, router, hooks):
-    managers = []
+    managers, buses = [], []
 
     def make(**kwargs):
         kwargs.setdefault("slots", {"default": 1, "long": 1, "immediate": 1})
@@ -204,11 +214,15 @@ def make_manager(store, router, hooks):
             **kwargs,
         )
         managers.append(manager)
+        if kwargs.get("events") is not None:
+            buses.append(kwargs["events"])
         return manager
 
     yield make
     for manager in managers:
         manager.shutdown("test end")
+    for bus in buses:
+        bus.close()
 
 
 def _statuses(store, job_id):
@@ -590,3 +604,65 @@ def test_serve_runs_until_shutdown(make_manager, hooks):
     manager.shutdown("done")
     thread.join(TIMEOUT)
     assert not thread.is_alive()
+
+
+# Event bus
+
+
+def test_job_events_go_through_bus(make_manager, store, hooks):
+    bus = EventBus(store)
+    manager = make_manager(events=bus)
+    manager.start()
+
+    job_id = manager.submit("echo", {})
+    hooks.wait_done(job_id)
+
+    assert bus.flush(job_id)
+    assert _statuses(store, job_id) == ["QUEUED", "RUNNING", "SUCCEEDED"]
+
+
+def test_logs_reach_subscribers_before_on_done(store, router):
+    bus = EventBus(store)
+    order = []
+
+    def slow(event):
+        time.sleep(0.2)
+        order.append(event["topic"])
+
+    bus.subscribe(slow, topic=JobTopic.LOG)
+    done = threading.Event()
+
+    def on_done(job, outcome):
+        order.append("done")
+        done.set()
+
+    manager = JobManager(store, router, events=bus, on_done=on_done, poll_interval=0.05)
+    try:
+        manager.start()
+        manager.submit("job_log", {})
+        assert done.wait(TIMEOUT)
+    finally:
+        manager.shutdown("test end")
+        bus.close()
+
+    assert order == [JobTopic.LOG_SCALAR, "done"]
+
+
+def test_interrupted_event_carries_job_ids(make_manager, store, blocking):
+    bus = EventBus(store)
+    received = []
+    bus.subscribe(received.append, topic=JobTopic.STATUS)
+    manager = make_manager(events=bus)
+    manager.start()
+    job_id = manager.submit("blocking", {}, owner_id="r1")
+    assert blocking.started.wait(TIMEOUT)
+
+    manager.shutdown("node stopped")
+
+    assert bus.flush(job_id)
+    [event] = [e for e in received if e["data"]["status"] == "INTERRUPTED"]
+    assert (event["job_id"], event["kind"], event["owner_id"]) == (
+        job_id,
+        "blocking",
+        "r1",
+    )

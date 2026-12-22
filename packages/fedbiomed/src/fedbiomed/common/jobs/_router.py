@@ -10,7 +10,7 @@ from fedbiomed.common.constants import ErrorNumbers
 from fedbiomed.common.exceptions import FedbiomedTaskQueueError
 
 if TYPE_CHECKING:
-    from fedbiomed.common.jobs._context import JobContext
+    from ._context import JobContext
 
 
 class JobType(ABC):

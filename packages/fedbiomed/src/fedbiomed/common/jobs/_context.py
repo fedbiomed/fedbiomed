@@ -4,13 +4,15 @@
 """What a running job sees: its context and its cancel token."""
 
 import threading
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Callable, Optional
+from typing import Callable, Iterator, Optional
 
 from fedbiomed.common.constants import ErrorNumbers
 from fedbiomed.common.exceptions import FedbiomedJobCancelledError
-from fedbiomed.common.jobs._topics import JobTopic
+
+from ._topics import JobTopic
 
 # (topic, data, job)
 Publisher = Callable[[str, Optional[dict], Optional[dict]], None]
@@ -82,6 +84,16 @@ class JobContext:
 _CURRENT: ContextVar[Optional[JobContext]] = ContextVar(
     "fedbiomed_current_job", default=None
 )
+
+
+@contextmanager
+def job_running(ctx: JobContext) -> Iterator[JobContext]:
+    """Makes `ctx` the current job of this thread while inside the block."""
+    token = _CURRENT.set(ctx)
+    try:
+        yield ctx
+    finally:
+        _CURRENT.reset(token)
 
 
 def current_job() -> Optional[JobContext]:

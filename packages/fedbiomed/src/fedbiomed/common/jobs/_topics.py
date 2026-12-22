@@ -11,8 +11,8 @@ class JobTopic:
     PROGRESS = "job.progress"
     CANCEL_REQUESTED = "job.cancel_requested"
     PUBLIC_LOGS = "job.public_logs"
-    FEEDBACK = "job.feedback"  # Decide what to use between public logs and logs
-    FEEDBACK_SCALAR = "job.feedback.scalar"
+    LOG = "job.log"
+    LOG_SCALAR = "job.log.scalar"
     N2N_SENT = "job.n2n.sent"
     N2N_REPLIES = "job.n2n.replies"
     N2N_REQUEST_SERVED = "job.n2n.request_served"

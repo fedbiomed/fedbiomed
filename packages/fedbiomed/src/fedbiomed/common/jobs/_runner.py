@@ -7,17 +7,14 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any, Callable, ContextManager, Optional
 
-from fedbiomed.common.jobs._context import (
-    _CURRENT,
-    CancelToken,
-    JobContext,
-    Publisher,
-)
-from fedbiomed.common.jobs._entry import JobStatus
-from fedbiomed.common.jobs._router import JobRouter
-from fedbiomed.common.jobs._store import JobStore
-from fedbiomed.common.jobs._topics import JobTopic
 from fedbiomed.common.logger import logger
+
+from ._context import CancelToken, JobContext, Publisher, job_running
+from ._entry import JobStatus
+from ._events import make_event, save_events
+from ._router import JobRouter
+from ._store import JobStore
+from ._topics import JobTopic
 
 Wrap = Callable[[dict], ContextManager]
 
@@ -41,13 +38,7 @@ def store_publisher(store: JobStore) -> Publisher:
     """Returns a publisher writing events straight to `store`."""
 
     def publish(topic: str, data: Optional[dict] = None, job: Optional[dict] = None):
-        job_id = job.get("job_id") if job else None
-        try:
-            store.add_events([{"topic": topic, "job_id": job_id, "data": data}])
-            if topic == JobTopic.PROGRESS and job_id is not None:
-                store.update(job_id, {JobStatus.RUNNING}, progress=data)
-        except Exception as e:
-            logger.error(f"Job event {topic} of {job_id} not recorded: {e}")
+        save_events(store, [make_event(topic, data, job)])
 
     return publish
 
@@ -96,7 +87,6 @@ class JobRunner:
         job_type = None
         result = error = None
         raised = False
-        ctx_token = None
         try:
             job_type = self._router.get(job["kind"])
             ctx = JobContext(
@@ -106,18 +96,15 @@ class JobRunner:
                 cancel_token=token,
                 _publish=self._publish,
             )
-            ctx_token = _CURRENT.set(ctx)
-            request = job_type.decode(self._store.load_payload(job))
-            with self._wrap(job):
-                result = job_type.run(ctx, request)
+            with job_running(ctx):
+                request = job_type.decode(self._store.load_payload(job))
+                with self._wrap(job):
+                    result = job_type.run(ctx, request)
         except Exception as e:
             raised, error = True, str(e) or type(e).__name__
         except BaseException as e:
             self._finish(job, JobStatus.INTERRUPTED, error=f"Interrupted: {e!r}")
             raise
-        finally:
-            if ctx_token is not None:
-                _CURRENT.reset(ctx_token)
 
         stored = None
         if token.is_cancelled():
