@@ -21,20 +21,20 @@ All of these are true:
 - no stored information is lost or changes meaning
 - it succeeds on every valid existing file
 - the node operator has nothing to decide
+- a process of the previous release that is still running keeps working
 
 Examples:
 
 - add a table or an index
-- add a column that is optional or has a default
+- add a column that is optional or has a default in the database
 - allow a new value, for example in `DatasetTypes`
 - loosen a constraint
-- rename a table or a column, keeping its values
 
 ### Major: no
 
 At least one of these is true:
 
-- a table, a column or an allowed value is removed
+- a table, a column or an allowed value is removed or renamed
 - stored values are converted and the original cannot be recovered
 - a constraint is tightened, so existing rows may break it: a new `UNIQUE`, an optional column made required
 - the node operator has to choose or prepare something
@@ -44,6 +44,7 @@ If in doubt, the change is major.
 ### No new version
 
 - changes in Python only: methods, `@validates`, security log settings
+- a field renamed in the model while its column keeps its name: `last_action: Mapped[str] = mapped_column("action")`
 - the content of a JSON column that has its own version: node state, secure aggregation element, channel, job
 
 !!! warning "Class paths stored in the database"

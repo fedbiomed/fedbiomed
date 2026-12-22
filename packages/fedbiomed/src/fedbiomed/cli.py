@@ -8,7 +8,8 @@ import sys
 
 from fedbiomed.common.cli import CLIArgumentParser, CommonCLI
 from fedbiomed.common.constants import DEFAULT_NODE_NAME, DEFAULT_RESEARCHER_NAME
-from fedbiomed.common.exceptions import FedbiomedVersionError
+from fedbiomed.common.exceptions import FedbiomedError
+from fedbiomed.common.logger import logger
 
 
 class UniqueStore(argparse.Action):
@@ -193,8 +194,9 @@ def run():
     """Runs the CLI"""
     try:
         _run_command()
-    except FedbiomedVersionError as exp:
-        # The message tells the operator what to do
+    except FedbiomedError as exp:
+        # Its message is written for the operator
+        logger.debug("Command failed", exc_info=True)
         CommonCLI.error(str(exp))
 
 

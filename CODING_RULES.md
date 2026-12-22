@@ -218,7 +218,7 @@ The node, the CLI and the GUI share one SQLite file, and a transaction locks the
 Databases already deployed must follow every change of a table.
 
 - a change to a table defined by an `*Entry` model comes with a revision, in the same pull request
-- the revision is **minor** if it can run on a hospital's data without asking anyone, **major** otherwise or in doubt
+- the revision is **minor** if it can run on a hospital's data without asking anyone and without breaking a process of the previous release that is still running, **major** otherwise or in doubt
 - a major revision waits for the next major release; a hotfix contains no revision
 - never edit a revision merged into `develop`: correct it with a new one
 

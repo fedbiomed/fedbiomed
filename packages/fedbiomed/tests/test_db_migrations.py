@@ -249,6 +249,22 @@ def test_failed_upgrade_changes_nothing(db_path, add_revision, events, failing):
     assert [event["status"] for event in events] == ["failure"]
 
 
+def test_upgrade_that_cannot_be_saved_changes_nothing(db_path, add_revision, events):
+    """Another program is reading the file."""
+    # Does not wait for the reader
+    add_revision("1.1", "op.execute('PRAGMA busy_timeout = 0'); " + ADD_COLUMN)
+    before = _dump(db_path)
+
+    with closing(sqlite3.connect(db_path, isolation_level=None)) as reader:
+        reader.execute("BEGIN")
+        reader.execute("SELECT * FROM Jobs").fetchall()
+        with pytest.raises(FedbiomedError, match="left unchanged.*database is locked"):
+            upgrade_database(db_path)
+
+    assert _dump(db_path) == before
+    assert [event["status"] for event in events] == ["failure"]
+
+
 def test_failed_upgrade_does_not_reveal_row_values(db_path, add_revision, events):
     add_revision(
         "1.1",
@@ -472,21 +488,45 @@ def test_upgrade_is_refused_while_the_node_runs(
     assert _version(db_path) == "1.0"
 
 
-def test_command_refused_by_the_database_shows_what_to_do(
-    tmp_path, add_revision, config, monkeypatch, capsys
-):
-    """A message instead of a traceback, for any command using the database."""
-    add_revision("2.0")
+@pytest.fixture
+def run_from_shell(tmp_path, config, monkeypatch):
+    """Runs a node command from the `fedbiomed` entry point."""
     monkeypatch.setattr(
         "fedbiomed.node.cli.node_component.initiate", lambda root: config
     )
     monkeypatch.setenv("FBM_NODE_COMPONENT_ROOT", "")
     monkeypatch.setenv("FEDBIOMED_ACTIVE_NODE_ID", "")
-    argv = ["fedbiomed", "node", "-p", str(tmp_path), "dataset", "list"]
-    monkeypatch.setattr(sys, "argv", argv)
+
+    def run(*argv):
+        monkeypatch.setattr(
+            sys, "argv", ["fedbiomed", "node", "-p", str(tmp_path), *argv]
+        )
+        fedbiomed.cli.run()
+
+    return run
+
+
+def test_command_refused_by_the_database_shows_what_to_do(
+    add_revision, run_from_shell, capsys
+):
+    add_revision("2.0")
 
     with pytest.raises(SystemExit) as stopped:
-        fedbiomed.cli.run()
+        run_from_shell("dataset", "list")
 
     assert stopped.value.code == 1
     assert "`database upgrade`" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("argv", [("database", "status"), ("dataset", "list")])
+def test_command_on_an_unreadable_database_shows_the_reason(
+    db_path, run_from_shell, capsys, argv
+):
+    """A message instead of a traceback."""
+    Path(db_path).write_bytes(b"not a database" * 100)
+
+    with pytest.raises(SystemExit) as stopped:
+        run_from_shell(*argv)
+
+    assert stopped.value.code == 1
+    assert "FB634: Database error: file is not a database" in capsys.readouterr().out

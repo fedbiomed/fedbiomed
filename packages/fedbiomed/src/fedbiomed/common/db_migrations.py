@@ -12,7 +12,6 @@ import os
 import sqlite3
 from collections.abc import Iterable
 from contextlib import closing
-from typing import Any
 
 from alembic import command
 from alembic.config import Config
@@ -72,6 +71,8 @@ def upgrade_database(db_path: str, allow_major: bool = False) -> None:
                 raise FedbiomedError(
                     f"{ErrorNumbers.FB634.value}: rows refer to missing rows"
                 )
+            # Here rather than at the end of the block, to record its failure too
+            connection.commit()
         except Exception as e:
             logger.security_event(
                 status="failure", error_type=type(e).__name__, **audit
@@ -115,30 +116,6 @@ def needs_major_upgrade(current: str | None, pending: Iterable[str]) -> bool:
     return current is not None and any(
         version.split(".")[0] != current.split(".")[0] for version in pending
     )
-
-
-def describe_schema(connection: Connection) -> dict[str, dict[str, Any]]:
-    """Describes each table, whatever the order of its columns and constraints."""
-    inspector = inspect(connection)
-    return {
-        table: {
-            "columns": {
-                column["name"]: (
-                    str(column["type"]),
-                    column["nullable"],
-                    column["default"],
-                )
-                for column in inspector.get_columns(table)
-            },
-            "primary_key": inspector.get_pk_constraint(table),
-            "foreign_keys": sorted(map(str, inspector.get_foreign_keys(table))),
-            "unique": sorted(map(str, inspector.get_unique_constraints(table))),
-            "checks": sorted(map(str, inspector.get_check_constraints(table))),
-            "indexes": sorted(map(str, inspector.get_indexes(table))),
-        }
-        for table in inspector.get_table_names()
-        if table != "alembic_version"
-    }
 
 
 def _create_engine(url: str) -> Engine:

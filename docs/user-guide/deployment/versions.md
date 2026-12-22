@@ -6,6 +6,8 @@ The [semantics of the versions](https://semver.org/) are as follows:
 - different **major** version: incompatibility that results in halting the execution immediately
 - different **minor** or **micro** version: backward compatibility, provide a warning message if versions are different
 
+The database of a component follows its own rules: see [Component database](#component-database).
+
 This page tracks the version changes for each component, to provide further information when incompatibilities are
 detected.
 
@@ -32,8 +34,10 @@ is equivalent to a major change.
 
 ## Component database
 
-Each node and researcher keeps its data in one SQLite file, which records its own version. After installing another
-Fed-BioMed release:
+Each node and researcher keeps its data in one SQLite file, which records its own version.
+
+**Stop the component before installing another Fed-BioMed release.** For a node, stop its GUI too. Otherwise the
+database may be upgraded while they still run the previous release. After the installation:
 
 - database older by a **minor** version: it is upgraded automatically when the component starts
 - database older by a **major** version: the component does not start until you upgrade the database
