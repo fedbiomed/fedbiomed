@@ -32,6 +32,7 @@ A security event is any action that should be auditable, such as:
 - Information regarding training/round. Info on each training step, dataset split...
 - CRUD operations on certificates.
 - CRUD operations on config files.
+- Creation and upgrades of the component's database. The `database_migration` operation includes `database` (path), `from_version` (empty for a new file) and `to_version`; a failure adds `error_type`.
 - Optional: Info regarding secagg operations.
 
 ### Mutual authentication and certificate events

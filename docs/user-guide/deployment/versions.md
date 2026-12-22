@@ -30,6 +30,63 @@ is equivalent to a major change.
     In case of version mismatch, the only solution is to upgrade the software to have the same version on researcher
     and all nodes.
 
+## Component database
+
+Each node and researcher keeps its data in one SQLite file, which records its own version. After installing another
+Fed-BioMed release:
+
+- different **minor** version: the database is upgraded automatically when the component starts
+- different **major** version: the component does not start until you upgrade the database
+- database newer than the installed release: the component does not start. Install the release that last used it, or
+  [go back](#going-back-to-the-previous-version)
+
+Major versions only come with major Fed-BioMed releases. The release notes describe what changes.
+
+### Upgrading to a major version
+
+1. Read the release notes, then stop the component. For a node, stop its GUI too.
+2. Check which versions will be applied:
+
+    ```bash
+    fedbiomed node -p <node-directory> database status
+    ```
+
+3. Upgrade, then start the component again:
+
+    ```bash
+    fedbiomed node -p <node-directory> database upgrade
+    ```
+
+For a researcher, use `fedbiomed researcher -p <researcher-directory>`.
+
+In a Docker container, the container keeps running although the node does not start. Upgrade from inside, then restart
+the container:
+
+```bash
+docker exec -it -u fedbiomed <my-node-name> fedbiomed node -p /fbm-node database upgrade
+docker restart <my-node-name>
+```
+
+If an upgrade fails, the database is left unchanged.
+
+### Going back to the previous version
+
+Before an upgrade, the database is copied next to the original, as `<database>.sqlite.v<version>.bak`. Only the copy of
+the latest upgrade is kept.
+
+1. Stop the component. For a node, stop its GUI too.
+2. Replace the `.sqlite` file with the copy.
+3. Install the previous Fed-BioMed release.
+
+Everything saved since the upgrade is lost.
+
+!!! warning "Protect the copy"
+    It holds the same secrets as the database, such as keys and password hashes.
+
+### Database 1.0
+
+First version of the SQLite database.
+
 ## Upgrading an existing deployment
 
 When upgrading from 6.4.1 to a release with mutual authentication, complete these

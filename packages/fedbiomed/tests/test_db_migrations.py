@@ -8,13 +8,17 @@ import subprocess
 import sys
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import MagicMock
 
+import fedbiomed.cli
 import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from fedbiomed.common import db_migrations
 from fedbiomed.common.db_migrations import upgrade_database
-from fedbiomed.common.exceptions import FedbiomedError
+from fedbiomed.common.exceptions import FedbiomedError, FedbiomedVersionError
+from fedbiomed.node.cli import NodeCLI
+from fedbiomed.researcher.cli import ResearcherCLI
 
 ADD_COLUMN = 'op.add_column("Jobs", sa.Column("extra", sa.String()))'
 REBUILD_JOBS = """with op.batch_alter_table("Jobs", recreate="always") as batch:
@@ -294,32 +298,12 @@ def test_only_the_latest_backup_is_kept(db_path, add_revision):
     assert _backups(db_path) == ["db.sqlite.v1.1.bak"]
 
 
-def test_database_without_version_gets_one(db_path, add_revision):
-    """A database created before versions has only the tables that were used."""
-    schema = set(_execute(db_path, "SELECT name, sql FROM sqlite_master"))
+def test_database_without_version_is_refused(db_path):
     _execute(db_path, "DROP TABLE alembic_version")
-    _execute(db_path, "DROP TABLE DynamicDatasets")
-
-    upgrade_database(db_path)
-
-    assert _version(db_path) == "1.0"
-    assert set(_execute(db_path, "SELECT name, sql FROM sqlite_master")) == schema
-    assert _execute(db_path, "SELECT job_id FROM JobEvents") == [("job_1",)]
-    assert _backups(db_path) == ["db.sqlite.v1.0.bak"]
-
-
-@pytest.mark.parametrize(
-    "change",
-    ["ALTER TABLE Jobs DROP COLUMN meta", "CREATE TABLE Unknown (id INTEGER)"],
-    ids=["different table", "unknown table"],
-)
-def test_unknown_database_without_version_is_refused(db_path, change):
-    _execute(db_path, "DROP TABLE alembic_version")
-    _execute(db_path, change)
     before = _dump(db_path)
 
-    with pytest.raises(FedbiomedError, match="FB634.*records no version.*(Jobs|Unkn)"):
-        upgrade_database(db_path)
+    with pytest.raises(FedbiomedVersionError, match="FB634.*records no version"):
+        upgrade_database(db_path, allow_major=True)
 
     assert _dump(db_path) == before
 
@@ -356,3 +340,153 @@ def test_processes_starting_together_upgrade_once(db_path, add_revision):
         assert process.returncode == 0, errors
     assert _version(db_path) == "1.2"
     assert _execute(db_path, "SELECT kind FROM Jobs") == [("k+",)]
+
+
+# Commands of the operator
+
+
+@pytest.fixture
+def config(tmp_path, db_path):
+    """Configuration of a component using the database."""
+    config = MagicMock(root=str(tmp_path))
+    config.get.return_value = "component-id"
+    config.getpath.return_value = db_path
+    return config
+
+
+@pytest.fixture(params=[NodeCLI, ResearcherCLI], ids=["node", "researcher"])
+def run_command(request, config):
+    """Runs a command of the component."""
+    cli = request.param()
+    cli.config = config
+    return lambda *argv: cli.parse_args(list(argv))
+
+
+@pytest.fixture
+def answer(monkeypatch):
+    """Answers the confirmation; without an answer, asking fails."""
+
+    def give(text):
+        monkeypatch.setattr("builtins.input", lambda _question: text)
+
+    monkeypatch.setattr("builtins.input", MagicMock(side_effect=AssertionError))
+    return give
+
+
+def test_status_of_a_database_up_to_date(run_command, capsys):
+    run_command("database", "status")
+
+    assert "up to date" in capsys.readouterr().out
+
+
+def test_status_shows_the_minor_versions_to_apply(
+    db_path, add_revision, run_command, capsys
+):
+    add_revision("1.1", ADD_COLUMN)
+    before = _dump(db_path)
+
+    run_command("database", "status")
+
+    output = capsys.readouterr().out
+    assert "1.1" in output
+    assert "upgraded when the component starts" in output
+    assert _dump(db_path) == before
+
+
+def test_status_fails_when_a_major_upgrade_is_needed(add_revision, run_command, capsys):
+    """So that a script can tell that the component would not start."""
+    add_revision("2.0")
+
+    with pytest.raises(SystemExit) as stopped:
+        run_command("database", "status")
+
+    assert stopped.value.code == 1
+    assert "`database upgrade`" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("command", ["status", "upgrade"])
+def test_missing_database_is_not_created_by_the_commands(
+    tmp_path, config, run_command, command
+):
+    path = tmp_path / "missing.sqlite"
+    config.getpath.return_value = str(path)
+
+    run_command("database", command)
+
+    assert not path.exists()
+
+
+@pytest.mark.parametrize("option, text", [([], "y"), (["-y"], None)])
+def test_upgrade_applies_major_versions(
+    db_path, add_revision, run_command, answer, option, text
+):
+    """Once confirmed, or without asking with `-y`."""
+    add_revision("1.1", ADD_COLUMN)
+    add_revision("2.0")
+    if text:
+        answer(text)
+
+    run_command(*option, "database", "upgrade")
+
+    assert _version(db_path) == "2.0"
+    assert _backups(db_path) == ["db.sqlite.v1.0.bak"]
+
+
+def test_upgrade_not_confirmed_changes_nothing(
+    db_path, add_revision, run_command, answer
+):
+    add_revision("2.0")
+    answer("")
+
+    with pytest.raises(SystemExit):
+        run_command("database", "upgrade")
+
+    assert _version(db_path) == "1.0"
+
+
+def test_failed_upgrade_command_shows_the_reason(
+    db_path, add_revision, run_command, capsys
+):
+    add_revision("2.0", "raise RuntimeError('stopped')")
+
+    with pytest.raises(SystemExit) as stopped:
+        run_command("-y", "database", "upgrade")
+
+    assert stopped.value.code == 1
+    assert "left unchanged: stopped" in capsys.readouterr().out
+    assert _version(db_path) == "1.0"
+
+
+def test_upgrade_is_refused_while_the_node_runs(
+    db_path, add_revision, config, monkeypatch, capsys
+):
+    add_revision("2.0")
+    monkeypatch.setattr("fedbiomed.node.cli.is_node_running", lambda _root: True)
+    cli = NodeCLI()
+    cli.config = config
+
+    with pytest.raises(SystemExit):
+        cli.parse_args(["-y", "database", "upgrade"])
+
+    assert "is running" in capsys.readouterr().out
+    assert _version(db_path) == "1.0"
+
+
+def test_command_refused_by_the_database_shows_what_to_do(
+    tmp_path, add_revision, config, monkeypatch, capsys
+):
+    """A message instead of a traceback, for any command using the database."""
+    add_revision("2.0")
+    monkeypatch.setattr(
+        "fedbiomed.node.cli.node_component.initiate", lambda root: config
+    )
+    monkeypatch.setenv("FBM_NODE_COMPONENT_ROOT", "")
+    monkeypatch.setenv("FEDBIOMED_ACTIVE_NODE_ID", "")
+    argv = ["fedbiomed", "node", "-p", str(tmp_path), "dataset", "list"]
+    monkeypatch.setattr(sys, "argv", argv)
+
+    with pytest.raises(SystemExit) as stopped:
+        fedbiomed.cli.run()
+
+    assert stopped.value.code == 1
+    assert "`database upgrade`" in capsys.readouterr().out

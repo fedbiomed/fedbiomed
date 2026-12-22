@@ -89,6 +89,11 @@ def utc_iso(moment: Optional[datetime] = None) -> str:
     )
 
 
+def get_sqlite_path(db_path: str) -> str:
+    """Path of the SQLite file for the `db_path` of a component's configuration."""
+    return str(Path(db_path).with_suffix(".sqlite"))
+
+
 # One Database per process: a process only passes its component's path
 @cache
 def get_database(db_path: str) -> Database:
@@ -99,7 +104,7 @@ def get_database(db_path: str) -> Database:
     Raises:
         FedbiomedError: If the file cannot be used with this version of the software.
     """
-    path = str(Path(db_path).with_suffix(".sqlite"))
+    path = get_sqlite_path(db_path)
     upgrade_database(path)
     return Database(path)
 

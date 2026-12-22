@@ -8,6 +8,7 @@ import sys
 
 from fedbiomed.common.cli import CLIArgumentParser, CommonCLI
 from fedbiomed.common.constants import DEFAULT_NODE_NAME, DEFAULT_RESEARCHER_NAME
+from fedbiomed.common.exceptions import FedbiomedVersionError
 
 
 class UniqueStore(argparse.Action):
@@ -190,6 +191,14 @@ researcher_p.set_defaults(func=researcher)
 
 def run():
     """Runs the CLI"""
+    try:
+        _run_command()
+    except FedbiomedVersionError as exp:
+        # The message tells the operator what to do
+        CommonCLI.error(str(exp))
+
+
+def _run_command():
     # This part executes know arguments
     args, extra = cli.parser.parse_known_args()
     # Forward arguments to Node or Researcher CLI

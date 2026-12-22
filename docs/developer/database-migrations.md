@@ -71,8 +71,9 @@ The version is checked when a process opens the database, before any table is us
 | Older, only minor versions missing | Upgrades it automatically, then opens it |
 | Older, at least one major version missing | Stops without changing it, and shows the command to run |
 | Newer than the software | Stops without changing it |
+| Has tables but records no version | Stops without changing it |
 
-For a major version, the operator runs `fedbiomed node -p <directory> database upgrade`, or `fedbiomed researcher` for a researcher. The missing versions, minor and major, are then applied in order.
+For a major version, the operator [runs `database upgrade`](../user-guide/deployment/versions.md#component-database). The missing versions, minor and major, are then applied in order. The command shows the first line of each revision's docstring: write it for the operator.
 
 Every upgrade, minor or major:
 

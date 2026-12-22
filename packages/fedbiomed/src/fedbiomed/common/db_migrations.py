@@ -10,6 +10,7 @@ The versions are the revisions in `migrations/versions`.
 import glob
 import os
 import sqlite3
+from collections.abc import Iterable
 from contextlib import closing
 from typing import Any
 
@@ -20,13 +21,11 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import Connection, Engine, NullPool, create_engine, event, inspect
 
 from fedbiomed.common.constants import ErrorNumbers
-from fedbiomed.common.exceptions import FedbiomedError
+from fedbiomed.common.exceptions import FedbiomedError, FedbiomedVersionError
 from fedbiomed.common.logger import logger
 
 # Alembic environment: a folder, or `package:folder`
 SCRIPT_LOCATION = "fedbiomed.common:migrations"
-# Version of the databases created before they recorded one
-FIRST_VERSION = "1.0"
 
 
 def upgrade_database(db_path: str, allow_major: bool = False) -> None:
@@ -40,27 +39,26 @@ def upgrade_database(db_path: str, allow_major: bool = False) -> None:
         allow_major: Whether to apply major versions, which the operator must request.
 
     Raises:
-        FedbiomedError: If the file is newer than the software, needs a major version
-            that is not allowed, does not have the tables of a known version, or if
-            the upgrade fails.
+        FedbiomedVersionError: If the file is newer than the software, records no
+            version, or needs a major version that is not allowed.
+        FedbiomedError: If the upgrade fails.
     """
     # Its transaction holds the write lock from the start: a process waiting for it
     # then finds the database already upgraded
     with _create_engine(f"sqlite:///{db_path}").begin() as connection:
-        tables = inspect(connection).get_table_names()
-        recorded = MigrationContext.configure(connection).get_current_revision()
-        if recorded is None and tables:
-            _check_first_version(connection, db_path)
-        # Not set for a new file
-        current = recorded or (FIRST_VERSION if tables else None)
-        pending = _pending_versions(current, db_path)
-        if recorded and not pending:
+        current = _recorded_version(connection, db_path)
+        pending = list(_pending_versions(current, db_path))
+        if not pending:
             return
 
-        if current and not allow_major:
-            _refuse_major(current, pending, db_path)
+        latest = pending[-1]
+        if not allow_major and needs_major_upgrade(current, pending):
+            raise FedbiomedVersionError(
+                f"{ErrorNumbers.FB634.value}: {db_path} is at version {current} and "
+                f"needs a major upgrade to version {latest}. Read the release notes, "
+                "then run the `database upgrade` command of this component."
+            )
 
-        latest = pending[-1] if pending else current
         audit = {
             "operation": "database_migration",
             "database": db_path,
@@ -69,8 +67,6 @@ def upgrade_database(db_path: str, allow_major: bool = False) -> None:
         }
         try:
             backup = _back_up(db_path, current) if current else None
-            if current and not recorded:
-                _adopt_first_version(connection)
             command.upgrade(_alembic_config(connection), latest)
             if connection.exec_driver_sql("PRAGMA foreign_key_check").first():
                 raise FedbiomedError(
@@ -92,6 +88,33 @@ def upgrade_database(db_path: str, allow_major: bool = False) -> None:
             f"Database {db_path} upgraded from version {current} to {latest}. "
             f"Copy of the previous version: {backup}"
         )
+
+
+def get_versions(db_path: str) -> tuple[str | None, dict[str, str]]:
+    """Reads the version of the SQLite file at `db_path`, without changing it.
+
+    Returns:
+        As `current`, the version of the file, or None if it does not exist.
+        As `pending`, the description of each version to apply, oldest first.
+
+    Raises:
+        FedbiomedVersionError: If the file is newer than the software, or records no
+            version.
+    """
+    current = None
+    # Connecting would create the file
+    if os.path.exists(db_path):
+        engine = create_engine(f"sqlite:///{db_path}", poolclass=NullPool)
+        with engine.connect() as connection:
+            current = _recorded_version(connection, db_path)
+    return current, _pending_versions(current, db_path)
+
+
+def needs_major_upgrade(current: str | None, pending: Iterable[str]) -> bool:
+    """Whether one of the `pending` versions is major; never for a new file."""
+    return current is not None and any(
+        version.split(".")[0] != current.split(".")[0] for version in pending
+    )
 
 
 def describe_schema(connection: Connection) -> dict[str, dict[str, Any]]:
@@ -147,30 +170,33 @@ def _alembic_config(connection: Connection | None = None) -> Config:
     return config
 
 
-def _pending_versions(current: str | None, db_path: str) -> list[str]:
-    """Versions to apply after `current`, or all for a new file, oldest first."""
+def _recorded_version(connection: Connection, db_path: str) -> str | None:
+    """Version of the file, or None if it is new."""
+    version = MigrationContext.configure(connection).get_current_revision()
+    if version is None and inspect(connection).get_table_names():
+        raise FedbiomedVersionError(
+            f"{ErrorNumbers.FB634.value}: {db_path} records no version. It comes from "
+            "a development version of Fed-BioMed: move it away to start with a new "
+            "database."
+        )
+    return version
+
+
+def _pending_versions(current: str | None, db_path: str) -> dict[str, str]:
+    """Versions after `current`, or all for a new file, with their description."""
     revisions = ScriptDirectory.from_config(_alembic_config()).walk_revisions()
-    versions = [revision.revision for revision in revisions][::-1]
+    descriptions = {r.revision: r.doc for r in reversed(list(revisions))}
     if current is None:
-        return versions
+        return descriptions
+    versions = list(descriptions)
     if current not in versions:
-        raise FedbiomedError(
+        raise FedbiomedVersionError(
             f"{ErrorNumbers.FB634.value}: {db_path} is at version {current}, but this "
             f"Fed-BioMed release only knows versions up to {versions[-1]}. Install the "
             "release that last used this database, or restore the copy made before "
             "its upgrade."
         )
-    return versions[versions.index(current) + 1 :]
-
-
-def _refuse_major(current: str, pending: list[str], db_path: str) -> None:
-    """Raises if one of the `pending` versions is major."""
-    if any(version.split(".")[0] != current.split(".")[0] for version in pending):
-        raise FedbiomedError(
-            f"{ErrorNumbers.FB634.value}: {db_path} is at version {current} and needs "
-            f"a major upgrade to version {pending[-1]}. Read the release notes, then "
-            "run the `database upgrade` command of this component."
-        )
+    return {v: descriptions[v] for v in versions[versions.index(current) + 1 :]}
 
 
 def _back_up(db_path: str, version: str) -> str:
@@ -194,39 +220,3 @@ def _remove_other_backups(db_path: str, backup: str) -> None:
     for path in glob.glob(f"{glob.escape(db_path)}.v*.bak"):
         if path != backup:
             os.remove(path)
-
-
-def _check_first_version(connection: Connection, db_path: str) -> None:
-    """Raises if a file without version has tables that are not of the first version."""
-    with _create_engine("sqlite://").begin() as reference:
-        command.upgrade(_alembic_config(reference), FIRST_VERSION)
-        expected = describe_schema(reference)
-    different = [
-        table
-        for table, description in describe_schema(connection).items()
-        if description != expected.get(table)
-    ]
-    if different:
-        raise FedbiomedError(
-            f"{ErrorNumbers.FB634.value}: {db_path} records no version, and these "
-            f"tables are not those of version {FIRST_VERSION}: {', '.join(different)}. "
-            "It comes from a development version of Fed-BioMed: move it away to start "
-            "with a new database."
-        )
-
-
-def _adopt_first_version(connection: Connection) -> None:
-    """Adds the missing tables of the first version, and records it."""
-    existing = inspect(connection).get_table_names()
-    with _create_engine("sqlite://").begin() as reference:
-        command.upgrade(_alembic_config(reference), FIRST_VERSION)
-        # Tables, then their indexes
-        missing = reference.exec_driver_sql(
-            "SELECT tbl_name, sql FROM sqlite_master "
-            "WHERE sql IS NOT NULL AND tbl_name <> 'alembic_version' "
-            "ORDER BY type DESC"
-        ).all()
-    for table, sql in missing:
-        if table not in existing:
-            connection.exec_driver_sql(sql)
-    command.stamp(_alembic_config(connection), FIRST_VERSION)

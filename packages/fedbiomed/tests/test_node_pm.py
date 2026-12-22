@@ -16,6 +16,7 @@ from fedbiomed.node.node_pm import (
     NodeProcessManager,
     _node_signal_trigger_term,
     _start_node_process,
+    is_node_running,
 )
 from fedbiomed.transport.client import (
     Channels,
@@ -86,6 +87,24 @@ def _saved(node_db_path) -> dict:
     with get_database(node_db_path).transaction() as session:
         entry = session.get(NodeProcessStateEntry, NODE_ID)
         return entry.to_dict() if entry else None
+
+
+def test_running_node_is_found_without_its_database(manager, popen, mocker, tmp_path):
+    """Found by the command that `start` runs, and only for its own component."""
+    manager.start(node_args={}, background=True)
+    arguments = popen.call_args.args[0][1:]
+    mocker.stopall()
+    # Same arguments, for a process that only waits
+    process = psutil.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)", *arguments]
+    )
+    try:
+        assert is_node_running(str(tmp_path))
+        assert not is_node_running(str(tmp_path / "other"))
+    finally:
+        process.kill()
+        process.wait()
+    assert not is_node_running(str(tmp_path))
 
 
 # ---------------------------------------------------------------------------

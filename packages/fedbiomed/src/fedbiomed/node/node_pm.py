@@ -35,6 +35,22 @@ DEFAULT_NODE_ARGS = {
 }
 
 
+def is_node_running(root: str) -> bool:
+    """Whether a process on this machine runs the node of the component at `root`.
+
+    Does not read the database, which may not be usable yet.
+    """
+    for process in psutil.process_iter(["cmdline"]):
+        # None when the process of another user can not be read
+        arguments = process.info["cmdline"] or []
+        # As started by `NodeProcessManager.start`
+        if "fedbiomed.node.node_pm" in arguments and "--config" in arguments:
+            config_root = arguments[arguments.index("--config") + 1]
+            if os.path.realpath(config_root) == os.path.realpath(root):
+                return True
+    return False
+
+
 def _node_signal_trigger_term() -> None:
     """Triggers a TERM signal to the current process."""
     os.kill(os.getpid(), signal.SIGTERM)

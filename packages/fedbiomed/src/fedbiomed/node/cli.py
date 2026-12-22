@@ -39,7 +39,11 @@ from fedbiomed.node.node import (
     NodeContext,
     certificate_diagnostics,
 )
-from fedbiomed.node.node_pm import NodeConnectionStateManager, NodeProcessManager
+from fedbiomed.node.node_pm import (
+    NodeConnectionStateManager,
+    NodeProcessManager,
+    is_node_running,
+)
 
 # Please use following code generate similar intro
 # print(pyfiglet.Figlet("doom").renderText(' fedbiomed node'))
@@ -740,19 +744,9 @@ class NodeCLI(CommonCLI):
                     os.environ["FBM_NODE_COMPONENT_ROOT"] = component_dir
                 config = node_component.initiate(root=component_dir)
                 self._this.config = config
-                context = NodeContext(config)
-                # Set context object to make it accessible
-                ComponentDirectoryActionNode._this._context = context
                 os.environ[f"FEDBIOMED_ACTIVE_{self._component.name}_ID"] = config.get(
                     "default", "id"
                 )
-
-                # Set context in all subparsers
-                for (
-                    _,
-                    parser,
-                ) in ComponentDirectoryActionNode._this._arg_parsers.items():
-                    parser._context = context
 
         super().initialize()
 
@@ -765,6 +759,18 @@ class NodeCLI(CommonCLI):
             help="The path were component is located. It can be absolute or "
             "relative to the path where CLI is executed.",
         )
+
+    def _open_component(self, args: argparse.Namespace) -> None:
+        """Gives the node's local state to the subparsers, which opens its database."""
+        # `database` commands act on a database that may not be usable yet
+        if not getattr(args, "opens_database", True):
+            return
+        self._context = NodeContext(self.config)
+        for parser in self._arg_parsers.values():
+            parser._context = self._context
+
+    def _is_running(self) -> bool:
+        return is_node_running(self.config.root)
 
     def initialize_certificate_parser(self):
         """Adds `certificate check`, which only a node has.

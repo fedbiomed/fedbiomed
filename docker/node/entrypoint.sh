@@ -33,6 +33,8 @@ fedbiomed component create --component NODE --path /fbm-node --exist-ok
 
 if [ -n "${MNIST_OFF}" ]; then 
   echo "[INFO] MNIST download and deploy operation is disabled."
+elif ! fedbiomed node -p /fbm-node database status; then
+  echo "[ERROR] The node can not start with its database, see the message above."
 elif fedbiomed node -p /fbm-node dataset list | grep -q "'#MNIST'"; then
   echo "[INFO] MNIST dataset already deployed"
 else

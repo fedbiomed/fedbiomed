@@ -367,7 +367,7 @@ def test_get_database_refuses_an_unusable_file_until_it_is_replaced(tmp_path):
         connection.execute("CREATE TABLE Unknown (id INTEGER)")
 
     for _ in range(2):
-        with pytest.raises(FedbiomedError, match="FB634.*Unknown"):
+        with pytest.raises(FedbiomedError, match="FB634.*records no version"):
             get_database(str(path))
 
     path.unlink()
