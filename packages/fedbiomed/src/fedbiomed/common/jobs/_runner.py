@@ -7,18 +7,14 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any, Callable, ContextManager, Optional
 
-from fedbiomed.common.jobs._context import (
-    _CURRENT,
-    CancelToken,
-    JobContext,
-    Publisher,
-)
-from fedbiomed.common.jobs._entry import JobStatus
-from fedbiomed.common.jobs._events import make_event, save_events
-from fedbiomed.common.jobs._router import JobRouter
-from fedbiomed.common.jobs._store import JobStore
-from fedbiomed.common.jobs._topics import JobTopic
 from fedbiomed.common.logger import logger
+
+from ._context import CancelToken, JobContext, Publisher, job_running
+from ._entry import JobStatus
+from ._events import make_event, save_events
+from ._router import JobRouter
+from ._store import JobStore
+from ._topics import JobTopic
 
 Wrap = Callable[[dict], ContextManager]
 
@@ -91,7 +87,6 @@ class JobRunner:
         job_type = None
         result = error = None
         raised = False
-        ctx_token = None
         try:
             job_type = self._router.get(job["kind"])
             ctx = JobContext(
@@ -101,18 +96,15 @@ class JobRunner:
                 cancel_token=token,
                 _publish=self._publish,
             )
-            ctx_token = _CURRENT.set(ctx)
-            request = job_type.decode(self._store.load_payload(job))
-            with self._wrap(job):
-                result = job_type.run(ctx, request)
+            with job_running(ctx):
+                request = job_type.decode(self._store.load_payload(job))
+                with self._wrap(job):
+                    result = job_type.run(ctx, request)
         except Exception as e:
             raised, error = True, str(e) or type(e).__name__
         except BaseException as e:
             self._finish(job, JobStatus.INTERRUPTED, error=f"Interrupted: {e!r}")
             raise
-        finally:
-            if ctx_token is not None:
-                _CURRENT.reset(ctx_token)
 
         stored = None
         if token.is_cancelled():

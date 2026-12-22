@@ -10,20 +10,21 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from fedbiomed.common.constants import ErrorNumbers
 from fedbiomed.common.exceptions import FedbiomedTaskQueueError
-from fedbiomed.common.jobs._context import CancelToken, cancel_message
-from fedbiomed.common.jobs._entry import JobStatus
-from fedbiomed.common.jobs._events import EventBus
-from fedbiomed.common.jobs._router import JobRouter, JobType
-from fedbiomed.common.jobs._runner import (
+from fedbiomed.common.logger import logger
+
+from ._context import CancelToken, cancel_message
+from ._entry import JobStatus
+from ._events import EventBus
+from ._router import JobRouter, JobType
+from ._runner import (
     JobOutcome,
     JobRunner,
     Wrap,
     publish_status,
     store_publisher,
 )
-from fedbiomed.common.jobs._store import JobStore
-from fedbiomed.common.jobs._topics import JobTopic
-from fedbiomed.common.logger import logger
+from ._store import JobStore
+from ._topics import JobTopic
 
 
 class JobManager:

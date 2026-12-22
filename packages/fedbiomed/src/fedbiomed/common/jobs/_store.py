@@ -13,9 +13,10 @@ from sqlalchemy import delete, literal_column, select, update
 from fedbiomed.common.constants import JOB_PREFIX, ErrorNumbers, __job_version__
 from fedbiomed.common.db import get_database, utc_iso
 from fedbiomed.common.exceptions import FedbiomedTaskQueueError
-from fedbiomed.common.jobs._entry import JobEntry, JobEventEntry, JobStatus
 from fedbiomed.common.serializer import Serializer
 from fedbiomed.common.utils import raise_for_version_compatibility
+
+from ._entry import JobEntry, JobEventEntry, JobStatus
 
 # Insertion order: `created_at` is to the second
 _ROWID = literal_column("Jobs.rowid")

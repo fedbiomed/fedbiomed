@@ -11,10 +11,11 @@ from typing import Callable, Deque, Dict, List, Optional, Tuple
 from fedbiomed.common.constants import ErrorNumbers
 from fedbiomed.common.db import utc_iso
 from fedbiomed.common.exceptions import FedbiomedTaskQueueError
-from fedbiomed.common.jobs._entry import JobStatus
-from fedbiomed.common.jobs._store import JobStore
-from fedbiomed.common.jobs._topics import JobTopic
 from fedbiomed.common.logger import logger
+
+from ._entry import JobStatus
+from ._store import JobStore
+from ._topics import JobTopic
 
 Subscriber = Callable[[dict], None]
 

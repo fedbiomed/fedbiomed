@@ -92,6 +92,10 @@ in a full run, check for shared state before changing code.
     researcher an error **without the full exception text** (avoids leaking information).
   - **Researcher:** let exceptions propagate to the top level, which shows a friendly message.
 - **Logging:** don't log *and* re-raise. Log only where the error is caught and handled, once, at the level that owns the execution flow; don't log every exception along the way.
+- **Imports:** inside a package, import its private modules (`_name.py`) relatively:
+  `from ._store import JobStore`, not `from fedbiomed.common.jobs._store import JobStore`.
+  Don't import a private name (e.g. `_CURRENT`) from another module: expose a public
+  function instead.
 - **Typing:** Make sure that arguments are typed correctly. 
 - **Argument checking:** only at external or security boundaries (user input, network messages, files), as close as possible to where the data is acquired. Don't check argument types in private or internal methods unless the check is very critical.
 - **Database:** node, CLI and GUI share one SQLite file and a transaction locks all of it.
