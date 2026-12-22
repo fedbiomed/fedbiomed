@@ -52,6 +52,7 @@ All workflow definitions are under `.github/workflows`.
 | `docker-deploy.yml` | Builds public base, node, and researcher docker images, and publishes them to Docker Hub when a version tag triggered the run | Version tag or manual |
 | `build-and-deploy-documentation.yml` | Builds and publishes versioned documentation | Called after a successful GitHub release, or manual |
 | `codespell.yml` | Checks repository spelling and annotates errors | Pull requests targeting `develop` or `master` |
+| `database-version-check.yml` | Checks that merged [database revisions](./database-migrations.md) are unchanged, and that a release can contain the new ones | Pull requests targeting `develop` or `master` |
 | `runner-maintenance.yml` | Bounded cleanup of the pip cache, Homebrew downloads, cached interpreters, and end-to-end datasets on the self-hosted runner | Monday at 01:00 UTC or manual |
 
 The workflow filename identifies the owner of a CI lane. The reusable

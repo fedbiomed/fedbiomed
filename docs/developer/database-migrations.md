@@ -60,6 +60,8 @@ If in doubt, the change is major.
 - A change that needs a major version waits for the next major release. Until then, stop using the column or the table, and keep it in the model.
 - A hotfix starts from `master`: its revision would conflict with those already on `develop`.
 
+The CI checks this table on pull requests to `master`.
+
 ## What happens on a component
 
 The version is checked when a process opens the database, before any table is used.
@@ -106,7 +108,7 @@ There is no downgrade. To go back, restore the copy and install the previous Fed
 Rules for revisions:
 
 - **Do not import the models.** They keep changing, and the revision must always do the same thing. Describe the tables in the revision.
-- **Do not edit a revision merged into `develop`.** Correct it with a new one.
+- **Do not edit a revision merged into `develop`.** Correct it with a new one. The CI refuses the pull request otherwise.
 - **Keep a single history.** If another pull request used the same version first, rebase and take the next one.
 - **Do not print or log row values.** They may be sensitive.
 
