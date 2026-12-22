@@ -4,8 +4,8 @@
 [metadata]
 groups = ["default", "dev", "docs", "local", "test"]
 strategy = ["inherit_metadata"]
-lock_version = "4.5.0"
-content_hash = "sha256:b8abb7c2a83353085e79390356560159c1edb7f22650a6a63f18f899b33bf933"
+lock_version = "4.6.0"
+content_hash = "sha256:374c0b686749cd67aa25f6476f5e08ad8722c95a5f12ffac5cd8307bb0c7a6ec"
 
 [[metadata.targets]]
 requires_python = ">=3.11,<3.15"
@@ -15,7 +15,7 @@ name = "absl-py"
 version = "2.5.0"
 requires_python = ">=3.10"
 summary = "Abseil Python Common Libraries, see https://github.com/abseil/abseil-py."
-groups = ["researcher"]
+groups = ["local"]
 files = [
     {file = "absl_py-2.5.0-py3-none-any.whl", hash = "sha256:0f17b89f2a4eaaedc4f28c622998aa690564b3012a396a4ffad0821007fe03ba"},
     {file = "absl_py-2.5.0.tar.gz", hash = "sha256:0c996f25c0490700fadabe6351630f6111534fa0ae252cc6d2014ea3b141135f"},
@@ -26,7 +26,7 @@ name = "annotated-types"
 version = "0.8.0"
 requires_python = ">=3.10"
 summary = "Reusable constraint types to use with typing.Annotated"
-groups = ["researcher"]
+groups = ["local"]
 files = [
     {file = "annotated_types-0.8.0-py3-none-any.whl", hash = "sha256:f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0"},
     {file = "annotated_types-0.8.0.tar.gz", hash = "sha256:13b2beaad985e05e2d6407ee4c4f35590b11f8d693a258a561055cac8f64cab7"},
@@ -37,7 +37,7 @@ name = "anyio"
 version = "4.14.2"
 requires_python = ">=3.10"
 summary = "High-level concurrency and networking framework on top of asyncio or Trio"
-groups = ["researcher"]
+groups = ["local", "test"]
 dependencies = [
     "exceptiongroup>=1.0.2; python_version < \"3.11\"",
     "idna>=2.8",
@@ -158,7 +158,7 @@ name = "attrs"
 version = "26.1.0"
 requires_python = ">=3.9"
 summary = "Classes Without Boilerplate"
-groups = ["default", "docs", "local"]
+groups = ["docs", "local"]
 files = [
     {file = "attrs-26.1.0-py3-none-any.whl", hash = "sha256:c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309"},
     {file = "attrs-26.1.0.tar.gz", hash = "sha256:d03ceb89cb322a8fd706d4fb91940737b6642aa36998fe130a9bc96c985eff32"},
@@ -209,7 +209,7 @@ name = "blinker"
 version = "1.9.0"
 requires_python = ">=3.9"
 summary = "Fast, simple object-to-object and broadcast signaling"
-groups = ["default", "local"]
+groups = ["local"]
 files = [
     {file = "blinker-1.9.0-py3-none-any.whl", hash = "sha256:ba0efaa9080b619ff2f3459d1d500c57bddea4a6b424b60a91141db6fd2f08bc"},
     {file = "blinker-1.9.0.tar.gz", hash = "sha256:b4ce2265a7abece45e7cc896e98dbebe6cead56bcf805a3d23136d145f5445bf"},
@@ -220,7 +220,7 @@ name = "cachelib"
 version = "0.10.2"
 requires_python = ">=3.7"
 summary = "A collection of cache libraries in the same API interface."
-groups = ["default", "local"]
+groups = ["local"]
 files = [
     {file = "cachelib-0.10.2-py3-none-any.whl", hash = "sha256:42d49f2fad9310dd946d7be73d46776bcd4d5fde4f49ad210cfdd447fbdfc346"},
     {file = "cachelib-0.10.2.tar.gz", hash = "sha256:593faeee62a7c037d50fc835617a01b887503f972fb52b188ae7e50e9cb69740"},
@@ -231,7 +231,7 @@ name = "certifi"
 version = "2026.11.20"
 requires_python = ">=3.7"
 summary = "Python package for providing Mozilla's CA Bundle."
-groups = ["default", "docs", "local"]
+groups = ["default", "docs", "local", "test"]
 files = [
     {file = "certifi-2026.11.20-py3-none-any.whl", hash = "sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f"},
     {file = "certifi-2026.11.20.tar.gz", hash = "sha256:af1cb240a8133f105aa52684a3a3258339d7f2fd0bd4e2812698ff5cf5588c4e"},
@@ -447,7 +447,7 @@ name = "click"
 version = "8.5.1"
 requires_python = ">=3.10"
 summary = "Composable command line interface toolkit"
-groups = ["default", "docs", "local"]
+groups = ["docs", "local"]
 files = [
     {file = "click-8.5.1-py3-none-any.whl", hash = "sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37"},
     {file = "click-8.5.1.tar.gz", hash = "sha256:9bbfada76703fd1d784b83eea012e3e8c6a001a876543ef104fa56aaaeb072b4"},
@@ -971,7 +971,7 @@ name = "fastapi"
 version = "0.119.1"
 requires_python = ">=3.8"
 summary = "FastAPI framework, high performance, easy to learn, fast to code, ready for production"
-groups = ["researcher"]
+groups = ["local"]
 dependencies = [
     "pydantic!=1.8,!=1.8.1,!=2.0.0,!=2.0.1,!=2.1.0,<3.0.0,>=1.7.4",
     "starlette<0.49.0,>=0.40.0",
@@ -1032,13 +1032,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "fedbiomed-federation-server"
+version = "6.5.1"
+requires_python = ">=3.11,<3.15"
+editable = true
+path = "./packages/federation-server"
+summary = "Fed-BioMed Federation Server"
+groups = ["local"]
+dependencies = [
+    "fastapi<0.120,>=0.115",
+    "fedbiomed==6.5.1",
+    "pydantic<3,>=2",
+    "uvicorn<0.40,>=0.30",
+]
+
+[[package]]
 name = "fedbiomed-gui"
 version = "6.5.1"
 requires_python = ">=3.11,<3.15"
 editable = true
 path = "./packages/node-ui"
 summary = "Fed-BioMed Node GUI launcher and frontend"
-groups = ["default", "local"]
+groups = ["local"]
 dependencies = [
     "fedbiomed-node-api==6.5.1",
 ]
@@ -1050,7 +1065,7 @@ requires_python = ">=3.11,<3.15"
 editable = true
 path = "./packages/node-api"
 summary = "Fed-BioMed Node HTTP API"
-groups = ["default", "local"]
+groups = ["local"]
 dependencies = [
     "Flask-JWT-Extended<4.5.0,>=4.4.4",
     "cachelib<0.11.0,>=0.10.2",
@@ -1071,12 +1086,12 @@ summary = "Collaborative learning for healthcare"
 groups = ["local"]
 dependencies = [
     "-e file:///${PROJECT_ROOT}/packages/fedbiomed#egg=fedbiomed",
-    "ipython",
-    "jupyter",
-    "matplotlib>=3.8.0",
-    "pathvalidate~=3.0.0",
-    "setuptools<81",
-    "tensorboard~=2.18.0",
+    "ipython; extra == \"researcher\"",
+    "jupyter; extra == \"researcher\"",
+    "matplotlib>=3.8.0; extra == \"researcher\"",
+    "pathvalidate~=3.0.0; extra == \"researcher\"",
+    "setuptools<81; extra == \"researcher\"",
+    "tensorboard~=2.18.0; extra == \"researcher\"",
 ]
 
 [[package]]
@@ -1109,7 +1124,7 @@ name = "flask"
 version = "2.3.3"
 requires_python = ">=3.8"
 summary = "A simple framework for building complex web applications."
-groups = ["default", "local"]
+groups = ["local"]
 dependencies = [
     "Jinja2>=3.1.2",
     "Werkzeug>=2.3.7",
@@ -1128,7 +1143,7 @@ name = "flask-jwt-extended"
 version = "4.4.4"
 requires_python = ">=3.7,<4"
 summary = "Extended JWT integration with Flask"
-groups = ["default", "local"]
+groups = ["local"]
 dependencies = [
     "Flask<3.0,>=2.0",
     "PyJWT<3.0,>=2.0",
@@ -1413,7 +1428,7 @@ name = "gunicorn"
 version = "23.0.0"
 requires_python = ">=3.7"
 summary = "WSGI HTTP Server for UNIX"
-groups = ["default", "local"]
+groups = ["local"]
 dependencies = [
     "importlib-metadata; python_version < \"3.8\"",
     "packaging",
@@ -1428,8 +1443,7 @@ name = "h11"
 version = "0.16.0"
 requires_python = ">=3.8"
 summary = "A pure-Python, bring-your-own-I/O implementation of HTTP/1.1"
-groups = ["local"]
-marker = "sys_platform != \"emscripten\""
+groups = ["local", "test"]
 files = [
     {file = "h11-0.16.0-py3-none-any.whl", hash = "sha256:63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86"},
     {file = "h11-0.16.0.tar.gz", hash = "sha256:4e35b956cf45792e4caa5885e69fba00bdbc6ffafbfa020300e549b208ee5ff1"},
@@ -1442,6 +1456,21 @@ summary = "An HTML Minifier"
 groups = ["docs"]
 files = [
     {file = "htmlmin2-0.1.13-py3-none-any.whl", hash = "sha256:75609f2a42e64f7ce57dbff28a39890363bde9e7e5885db633317efbdf8c79a2"},
+]
+
+[[package]]
+name = "httpcore"
+version = "1.0.9"
+requires_python = ">=3.8"
+summary = "A minimal low-level HTTP client."
+groups = ["test"]
+dependencies = [
+    "certifi",
+    "h11>=0.16",
+]
+files = [
+    {file = "httpcore-1.0.9-py3-none-any.whl", hash = "sha256:2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55"},
+    {file = "httpcore-1.0.9.tar.gz", hash = "sha256:6e34463af53fd2ab5d807f399a9b45ea31c3dfa2276f15a2c3f00afff6e176e8"},
 ]
 
 [[package]]
@@ -1458,6 +1487,23 @@ dependencies = [
 files = [
     {file = "httpcore2-2.18.1-py3-none-any.whl", hash = "sha256:7efa2a2bb6ee1c499859276252e65083b7ac434f9781a96c9a6d7178b9eec252"},
     {file = "httpcore2-2.18.1.tar.gz", hash = "sha256:102fedc5041ea203b7776445c5a3a41566d8225b030a4bb33cd9c7486645cd5e"},
+]
+
+[[package]]
+name = "httpx"
+version = "0.29.0"
+requires_python = ">=3.10"
+summary = "The next generation HTTP client."
+groups = ["test"]
+dependencies = [
+    "anyio",
+    "certifi",
+    "httpcore==1.*",
+    "idna",
+]
+files = [
+    {file = "httpx-0.29.0-py3-none-any.whl", hash = "sha256:6734dcf742ced6e8018e45d3f9f7728975b6b3e1085a24f3e2c056069d858bd1"},
+    {file = "httpx-0.29.0.tar.gz", hash = "sha256:700928ee6c1f4213795e67c47eba8f8553639069fea89199f71d654e38edc593"},
 ]
 
 [[package]]
@@ -1507,7 +1553,7 @@ name = "idna"
 version = "3.22"
 requires_python = ">=3.10"
 summary = "Internationalized Domain Names in Applications (IDNA)"
-groups = ["default", "docs", "local"]
+groups = ["default", "docs", "local", "test"]
 files = [
     {file = "idna-3.22-py3-none-any.whl", hash = "sha256:31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4"},
     {file = "idna-3.22.tar.gz", hash = "sha256:136575f565152762663bf6bd8c7f11b78fc2e31c9b7bc2305c5a7bc61b7788ed"},
@@ -1782,7 +1828,7 @@ name = "itsdangerous"
 version = "2.2.0"
 requires_python = ">=3.8"
 summary = "Safely pass data to untrusted environments and back."
-groups = ["default", "local"]
+groups = ["local"]
 files = [
     {file = "itsdangerous-2.2.0-py3-none-any.whl", hash = "sha256:c6242fc49e35958c8b15141343aa660db5fc54d4f13a1db01a3f5891b98700ef"},
     {file = "itsdangerous-2.2.0.tar.gz", hash = "sha256:e0050c0b7da1eea53ffaf149c0cfbb5c6e2e2b69c4bef22c81fa6eb73e5f6173"},
@@ -1866,7 +1912,7 @@ name = "jsonschema"
 version = "4.18.6"
 requires_python = ">=3.8"
 summary = "An implementation of JSON Schema validation for Python"
-groups = ["default", "docs", "local"]
+groups = ["docs", "local"]
 dependencies = [
     "attrs>=22.2.0",
     "importlib-resources>=1.4.0; python_version < \"3.9\"",
@@ -1885,7 +1931,7 @@ name = "jsonschema-specifications"
 version = "2025.9.1"
 requires_python = ">=3.9"
 summary = "The JSON Schema meta-schemas and vocabularies, exposed as a Registry"
-groups = ["default", "docs", "local"]
+groups = ["docs", "local"]
 dependencies = [
     "referencing>=0.31.0",
 ]
@@ -3726,7 +3772,7 @@ name = "pydantic"
 version = "2.13.5"
 requires_python = ">=3.9"
 summary = "Data validation using Python type hints"
-groups = ["researcher"]
+groups = ["local"]
 dependencies = [
     "annotated-types>=0.6.0",
     "pydantic-core==2.46.5",
@@ -3743,7 +3789,7 @@ name = "pydantic-core"
 version = "2.46.5"
 requires_python = ">=3.9"
 summary = "Core functionality for Pydantic validation and serialization"
-groups = ["researcher"]
+groups = ["local"]
 dependencies = [
     "typing-extensions>=4.14.1",
 ]
@@ -3850,7 +3896,7 @@ name = "pyjwt"
 version = "2.15.1"
 requires_python = ">=3.9"
 summary = "JSON Web Token implementation in Python"
-groups = ["default", "local"]
+groups = ["local"]
 dependencies = [
     "typing-extensions>=4.0; python_version < \"3.11\"",
 ]
@@ -4168,7 +4214,7 @@ name = "referencing"
 version = "0.37.0"
 requires_python = ">=3.10"
 summary = "JSON Referencing + Python"
-groups = ["default", "docs", "local"]
+groups = ["docs", "local"]
 dependencies = [
     "attrs>=22.2.0",
     "rpds-py>=0.7.0",
@@ -4226,7 +4272,7 @@ name = "rpds-py"
 version = "2026.9.1"
 requires_python = ">=3.11"
 summary = "Python bindings to Rust's persistent data structures (rpds)"
-groups = ["default", "docs", "local"]
+groups = ["docs", "local"]
 files = [
     {file = "rpds_py-2026.9.1-cp311-cp311-macosx_10_12_x86_64.whl", hash = "sha256:2711d29b653b3bce48a63d18b9c6b53274669e6d6c4094dddeb4d9a0e45128b2"},
     {file = "rpds_py-2026.9.1-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:3231c4c0e521dafa5be0c9f114ee2c2ad46650836f2d72caa86801950c3e7044"},
@@ -4577,7 +4623,7 @@ name = "starlette"
 version = "0.48.0"
 requires_python = ">=3.9"
 summary = "The little ASGI library that shines."
-groups = ["researcher"]
+groups = ["local"]
 dependencies = [
     "anyio<5,>=3.6.2",
     "typing-extensions>=4.10.0; python_version < \"3.13\"",
@@ -4954,7 +5000,7 @@ name = "typing-inspection"
 version = "0.4.4"
 requires_python = ">=3.10"
 summary = "Runtime typing introspection tools"
-groups = ["researcher"]
+groups = ["local"]
 dependencies = [
     "typing-extensions>=4.15.0",
 ]
@@ -5016,7 +5062,7 @@ name = "uvicorn"
 version = "0.39.0"
 requires_python = ">=3.9"
 summary = "The lightning-fast ASGI server."
-groups = ["researcher"]
+groups = ["local"]
 dependencies = [
     "click>=7.0",
     "h11>=0.8",
@@ -5165,7 +5211,7 @@ name = "werkzeug"
 version = "3.1.9"
 requires_python = ">=3.9"
 summary = "The comprehensive WSGI web application library."
-groups = ["default", "local"]
+groups = ["local"]
 dependencies = [
     "markupsafe>=2.1.1",
 ]
