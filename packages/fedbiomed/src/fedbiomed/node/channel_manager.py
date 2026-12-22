@@ -20,9 +20,6 @@ class ChannelManager:
     Each public method runs in one transaction of the node's database.
     """
 
-    # Tables this manager owns; the only ones it reads or writes
-    MODELS = (ChannelEntry,)
-
     def __init__(self, db_path: str):
         """Initialize with the node's database.
 

@@ -36,8 +36,6 @@ class TrainingPlanSecurityManager:
     _HASHING_ALGORITHM = "SHA256"
     # Left out of the training plans given to the GUI and CLI, for security reasons
     _HIDDEN_FIELDS = ("hash",)
-    # Tables this manager owns; the only ones it reads or writes
-    MODELS = (TrainingPlanEntry,)
 
     def __init__(
         self,

@@ -20,8 +20,6 @@ class UserManager:
     transaction of the node's database.
     """
 
-    # Tables this manager owns; the only ones it reads or writes
-    MODELS = (UserEntry, UserRequestEntry)
     # Left out of the rows given to the routes
     _HIDDEN_FIELDS = ("password_hash",)
 

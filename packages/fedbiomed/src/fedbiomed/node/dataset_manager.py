@@ -38,9 +38,6 @@ class DatasetManager:
     # Datasets a lookup covers: registered, derived by processing jobs, or both
     DatasetScope = Literal["original", "dynamic", "both"]
 
-    # Tables this manager owns; the only ones it reads or writes
-    MODELS = (DatasetEntry, DynamicDatasetEntry, DlpEntry, DlbEntry)
-
     def __init__(self, db_path: str, min_samples: int = 0):
         """Initialize with the node's database.
 

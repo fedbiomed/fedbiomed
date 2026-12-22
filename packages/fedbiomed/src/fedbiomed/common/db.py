@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from functools import cache
 from pathlib import Path
-from typing import Iterator, List, Optional, Self
+from typing import Iterator, Optional, Self
 
 from sqlalchemy import Engine, MetaData, create_engine, event, inspect
 from sqlalchemy import Enum as SqlEnum
@@ -42,12 +42,6 @@ class Database:
         self._engine = create_engine(f"sqlite:///{path}", connect_args={"timeout": 30})
         event.listen(self._engine, "connect", self._on_connect)
         event.listen(self._engine, "begin", self._on_begin)
-
-    def create_tables(self, models: List[type[DeclarativeBase]]) -> None:
-        """Creates the tables of `models` that do not exist yet."""
-        for model in models:
-            # Takes the write lock: processes starting together create it one at a time
-            model.__table__.create(self._engine, checkfirst=True)
 
     @contextmanager
     def transaction(self) -> Iterator[Session]:

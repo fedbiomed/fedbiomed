@@ -190,9 +190,6 @@ def _start_node_process(config_path: str, node_args: Union[str, dict]) -> None:
 class NodeProcessManager:
     """Manages the node subprocess of a configuration, and its state in the node database."""
 
-    # Tables this manager owns; the only ones it reads or writes
-    MODELS = (NodeProcessStateEntry,)
-
     class State(enum.Enum):
         """State of the node process."""
 
@@ -559,9 +556,6 @@ class NodeConnectionStateManager:
     The node process writes here as its connection state changes, so that another
     process - typically the GUI - reads the last known state without parsing logs.
     """
-
-    # Tables this manager owns; the only ones it reads or writes
-    MODELS = (NodeConnectionStateEntry,)
 
     def __init__(self, config: NodeConfig) -> None:
         """Initialize with the node's database.

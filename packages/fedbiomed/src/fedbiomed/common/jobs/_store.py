@@ -51,9 +51,6 @@ class JobStore:
         - `result.mpk`: the result, kept until the job is purged.
     """
 
-    # Tables this manager owns; the only ones it reads or writes
-    MODELS = (JobEntry, JobEventEntry)
-
     REQUEST_FILE = "request.mpk"
     RESULT_FILE = "result.mpk"
     WORK_DIR = "work"

@@ -41,9 +41,6 @@ class NodeStateManager:
     Each database access runs in one transaction of the node's database.
     """
 
-    # Tables this manager owns; the only ones it reads or writes
-    MODELS = (NodeStateEntry,)
-
     def __init__(self, dir: str, node_id: str, db_path: str):
         """Initialize with the node's database.
 

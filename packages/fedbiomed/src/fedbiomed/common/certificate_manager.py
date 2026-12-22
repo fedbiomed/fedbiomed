@@ -532,9 +532,6 @@ class CertificateManager:
     Each public method runs in one transaction of the component's database.
     """
 
-    # Tables this manager owns; the only ones it reads or writes
-    MODELS = (CertificateEntry,)
-
     def __init__(self, db_path: str, component_type: str):
         """Opens a component's database.
 

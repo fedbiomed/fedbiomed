@@ -22,9 +22,6 @@ from fedbiomed.common.utils import raise_for_version_compatibility
 class BaseSecaggManager(ABC):
     """Manage a component secagg element database"""
 
-    # Tables this manager owns; the only ones it reads or writes
-    MODELS = (SecaggEntry,)
-
     def __init__(self, db_path: str):
         """Opens a component's database.
 

@@ -24,12 +24,6 @@ class Item(DatabaseEntry):
     note: Mapped[str | None] = mapped_column(default=None)
 
 
-class Other(DatabaseEntry):
-    __tablename__ = "TestOthers"
-
-    other_id: Mapped[str] = mapped_column(primary_key=True)
-
-
 class Secret(DatabaseEntry):
     __tablename__ = "TestSecrets"
     __sensitive_fields__ = ("key",)
@@ -72,7 +66,8 @@ def db_path(tmp_path):
 @pytest.fixture
 def database(db_path):
     database = get_database(db_path)
-    database.create_tables([Item, Secret, WriteItem, QuietItem])
+    for model in (Item, Secret, WriteItem, QuietItem):
+        model.__table__.create(database._engine)
     return database
 
 
@@ -312,7 +307,7 @@ def test_security_log_selects_what_is_logged(database, events, model, logged):
 
 
 def test_rows_of_other_models_are_not_logged(database, events):
-    database.create_tables([OtherBaseItem])
+    OtherBaseItem.__table__.create(database._engine)
     with database.transaction() as session:
         session.add(OtherBaseItem(item_id="i1"))
         session.flush()
@@ -372,12 +367,6 @@ def test_get_database_refuses_an_unusable_file_until_it_is_replaced(tmp_path):
 
     path.unlink()
     get_database(str(path))
-
-
-def test_create_tables_creates_only_the_given_tables(database):
-    tables = inspect(database._engine).get_table_names()
-    assert "TestItems" in tables
-    assert "TestOthers" not in tables
 
 
 def test_transaction_starts_with_write_lock(database):

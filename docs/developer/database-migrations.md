@@ -93,7 +93,7 @@ There is no downgrade: the operator [restores the copy](../user-guide/deployment
 
 1. Change the `*Entry` model.
     - Name a `CheckConstraint` written as text `ck_<table>_<subject>`; other constraints are named automatically. SQLite changes most tables by rebuilding them, which loses an unnamed `CHECK`.
-    - Add a new module containing models to the lists in `migrations/env.py` and `packages/node-api/tests/test_database_schema.py`. Otherwise its tables are never created, and no test fails.
+    - Add a new module containing models to the lists in `migrations/env.py` and `packages/node-api/tests/test_database_schema.py`. Otherwise Alembic ignores its tables, and using them fails with `no such table`.
 2. Choose minor or major, and state the reason in the pull request.
 3. From the repository root, create the revision with the next version as id. It is written in `fedbiomed/common/migrations/versions/`:
 
