@@ -65,6 +65,8 @@ def _start_node_process(config_path: str, node_args: Union[str, dict]) -> None:
            SystemExit: Always raised.
         """
         try:
+            if _node:
+                _node.stop_jobs("node stopped")
             if _node and _node.is_connected():
                 logger.security_event(
                     operation="node_stopped",

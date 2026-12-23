@@ -5,36 +5,29 @@
 Send information from node to researcher during the training
 """
 
-from typing import Callable, Dict, Union
+from typing import Dict, Union
 
+from fedbiomed.common.jobs import JobContext, JobTopic
 from fedbiomed.common.logger import logger
-from fedbiomed.common.message import FeedbackMessage, Scalar
+from fedbiomed.common.message import Scalar
 
 
 class HistoryMonitor:
-    """Send information from node to researcher during the training"""
+    """Publishes training feedback on the event bus of the running job."""
 
-    def __init__(
-        self,
-        node_id: str,
-        node_name: str,
-        experiment_id: str,
-        researcher_id: str,
-        send: Callable,
-    ):
+    def __init__(self, ctx: JobContext, node_id: str, node_name: str):
         """Simple constructor for the class.
 
         Args:
+            ctx: Context of the training job; gives the experiment and researcher.
             node_id: Unique ID of this node
-            experiment_id: TODO
-            researcher_id: TODO
-            client: TODO
+            node_name: Name of this node
         """
+        self._ctx = ctx
         self._node_id = node_id
         self._node_name = node_name
-        self.experiment_id = experiment_id
-        self.researcher_id = researcher_id
-        self.send = send
+        self.experiment_id = ctx.job.get("experiment_id")
+        self.researcher_id = ctx.job.get("owner_id")
 
         logger.debug(
             "Initialized history monitor for: node=%s experiment=%s researcher=%s",
@@ -57,43 +50,39 @@ class HistoryMonitor:
         test_on_global_updates: bool = False,
         test_on_local_updates: bool = False,
     ) -> None:
-        """Adds a scalar value to the monitor, and sends an 'AddScalarReply'
-            response to researcher.
+        """Publishes a scalar value on the `job.log.scalar` topic of the job.
 
         Args:
             metric:  recorded value
             iteration: current epoch iteration.
             epoch: current epoch
-            total_samples: TODO
-            batch_samples: TODO
-            num_batches: TODO
-            num_samples_trained: TODO
-            train: TODO
-            test: TODO
-            test_on_global_updates: TODO
-            test_on_local_updates: TODO
+            total_samples: number of samples in the dataset
+            batch_samples: number of samples in the batch
+            num_batches: number of batches in an epoch
+            num_samples_trained: number of samples used for training
+            train: whether the value is a training metric
+            test: whether the value is a validation metric
+            test_on_global_updates: validation on aggregated parameters
+            test_on_local_updates: validation on locally updated parameters
 
+        Raises:
+            FedbiomedMessageError: a value has a wrong type.
         """
-        self.send(
-            FeedbackMessage(
-                researcher_id=self.researcher_id,
-                scalar=Scalar(
-                    **{
-                        "node_id": self._node_id,
-                        "node_name": self._node_name,
-                        "experiment_id": self.experiment_id,
-                        "train": train,
-                        "test": test,
-                        "test_on_global_updates": test_on_global_updates,
-                        "test_on_local_updates": test_on_local_updates,
-                        "metric": metric,
-                        "iteration": iteration,
-                        "epoch": epoch,
-                        "num_samples_trained": num_samples_trained,
-                        "total_samples": total_samples,
-                        "batch_samples": batch_samples,
-                        "num_batches": num_batches,
-                    }
-                ),
-            )
+        # Built here so that a wrong value fails the caller, as before
+        scalar = Scalar(
+            node_id=self._node_id,
+            node_name=self._node_name,
+            experiment_id=self.experiment_id,
+            train=train,
+            test=test,
+            test_on_global_updates=test_on_global_updates,
+            test_on_local_updates=test_on_local_updates,
+            metric=metric,
+            iteration=iteration,
+            epoch=epoch,
+            num_samples_trained=num_samples_trained,
+            total_samples=total_samples,
+            batch_samples=batch_samples,
+            num_batches=num_batches,
         )
+        self._ctx.publish(JobTopic.LOG_SCALAR, scalar.get_dict())

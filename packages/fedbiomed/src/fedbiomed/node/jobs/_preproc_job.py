@@ -12,12 +12,13 @@ from fedbiomed.common.constants import (
     HarmonizationStep,
     PreprocType,
 )
+from fedbiomed.common.jobs import JobContext
 from fedbiomed.common.logger import logger
 from fedbiomed.common.message import ErrorMessage, PreprocReply, PreprocRequest
 from fedbiomed.node.dataset_manager import DatasetManager
 from fedbiomed.node.node_state_manager import NodeStateManager
 
-from ._base_job import _BaseJob
+from ._base_job import NodeJobDeps, _DatasetJob
 from ._fedcombat_jobs import _FedCombatJobs
 
 _preproc_type_to_jobs: Dict[PreprocType, Callable] = {
@@ -32,10 +33,12 @@ _preproc_type_to_steps: Dict[PreprocType, Callable] = {
 }
 
 
-class PreprocJob(_BaseJob):
+class PreprocJob(_DatasetJob):
     """
     This class represents the preprocessing part executed by a node in a given preprocessing job.
     """
+
+    kind = PreprocRequest.__name__
 
     def __init__(
         self,
@@ -69,12 +72,33 @@ class PreprocJob(_BaseJob):
         self._db = db
         self._allow_preproc = allow_preproc
 
+    @classmethod
+    def create(
+        cls, ctx: JobContext, request: PreprocRequest, deps: NodeJobDeps
+    ) -> "PreprocJob":
+        config = deps.context.config
+        return cls(
+            root_dir=config.root,
+            dataset_manager=deps.context.dataset_manager,
+            node_id=deps.node_id,
+            node_name=deps.node_name,
+            request=request,
+            db=config.getpath("default", "db"),
+            allow_preproc=config.getbool("security", "allow_preproc"),
+        )
+
     def run(self) -> PreprocReply | ErrorMessage:
         """Execute preprocessing job.
 
         Returns:
             PreprocReply message if successful, ErrorMessage otherwise.
         """
+        logger.security_event(operation="preprocessing_start", status="initiated")
+        reply = self._run_preprocessing()
+        logger.security_event(operation="preprocessing_complete", status="success")
+        return reply
+
+    def _run_preprocessing(self) -> PreprocReply | ErrorMessage:
         logger.security_event(
             operation="preprocessing_job_received",
             status="received",
