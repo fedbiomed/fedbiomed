@@ -809,6 +809,7 @@ def test_signal_stops_the_node_and_tells_the_researcher(
         handler(signal.SIGTERM, None)
 
     assert exit_info.value.code == signal.SIGTERM
+    node_process.node.stop_jobs.assert_called_once_with("node stopped")
     assert node_process.node.send_error.called is connected
     state = NodeConnectionStateManager(node_process.config).get_connection_state()
     assert state.operation == ("node_stopped" if connected else "node_starting")

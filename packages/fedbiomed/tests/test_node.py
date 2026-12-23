@@ -1,9 +1,11 @@
 import configparser
 import os
+import threading
+import time
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import ANY, MagicMock
+from unittest.mock import MagicMock
 
 import pytest
 from fedbiomed.common.certificate_manager import (
@@ -11,23 +13,26 @@ from fedbiomed.common.certificate_manager import (
     CERT_PURPOSE_SERVER,
     CertificateManager,
 )
-from fedbiomed.common.constants import (
-    ErrorNumbers,
-    Stats,
-    __messaging_protocol_version__,
-)
+from fedbiomed.common.constants import JOBS_FOLDER_NAME, ErrorNumbers, Stats
 from fedbiomed.common.db import get_database
 from fedbiomed.common.db_entries import CertificateEntry
-from fedbiomed.common.exceptions import FedbiomedCertificateError, FedbiomedError
+from fedbiomed.common.exceptions import (
+    FedbiomedCertificateError,
+    FedbiomedError,
+    FedbiomedTaskQueueError,
+)
+from fedbiomed.common.jobs import JobOutcome, JobStatus, JobStore, JobTopic
 from fedbiomed.common.message import (
     ErrorMessage,
     FARequest,
+    FeedbackMessage,
     ListRequest,
-    Message,
+    OverlayMessage,
     PingReply,
     PingRequest,
     PreprocRequest,
     SearchRequest,
+    SecaggDeleteReply,
     SecaggDeleteRequest,
     SecaggRequest,
     TrainingPlanStatusRequest,
@@ -41,7 +46,6 @@ from fedbiomed.node.node import (
     NodeContext,
     certificate_diagnostics,
 )
-from fedbiomed.node.round import Round
 from fedbiomed.transport.client import ClientStatus
 
 #############################################################
@@ -138,7 +142,11 @@ database_id = {
 
 @pytest.fixture
 def node_env(mocker, tmp_path, node_db_path):
-    """Node instance with transport, queue and manager dependencies patched."""
+    """Node instance with transport and manager dependencies patched.
+
+    Its job engine is real, on the test database; its workers run only when a test
+    calls `task_manager`.
+    """
     mocker.patch(
         "fedbiomed.transport.controller.GrpcController.__init__",
         autospec=True,
@@ -146,11 +154,6 @@ def node_env(mocker, tmp_path, node_db_path):
     )
     grpc_send = mocker.patch(
         "fedbiomed.transport.controller.GrpcController.send", autospec=True
-    )
-    mocker.patch(
-        "fedbiomed.common.tasks_queue.TasksQueue.__init__",
-        autospec=True,
-        return_value=None,
     )
     mocker.patch("fedbiomed.node.node.EventWaitExchange", autospec=True)
     mocker.patch("fedbiomed.node.node.NodeToNodeRouter", autospec=True)
@@ -186,12 +189,14 @@ def node_env(mocker, tmp_path, node_db_path):
     }
     node_config._cfg = cfg
 
-    return SimpleNamespace(
-        node=Node(node_config),
+    node = Node(node_config)
+    yield SimpleNamespace(
+        node=node,
         node_config=node_config,
         grpc_send=grpc_send,
         model_manager=model_manager,
     )
+    node.stop_jobs("test teardown")
 
 
 @pytest.fixture
@@ -348,41 +353,79 @@ def test_node_records_certificate_refusal_to_start(mocker, node_env):
     assert "FB619" in reported["reason"]
 
 
+def _wait_for(predicate, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        time.sleep(0.01)
+    raise AssertionError("condition not met in time")
+
+
+def _sent(grpc_send):
+    """Messages the node sent, in order."""
+    return [call.args[1] for call in grpc_send.call_args_list]
+
+
+def _job(kind="PingRequest", **fields):
+    """Row of a job, as the job engine hands it to the node."""
+    return {
+        "job_id": "job_1",
+        "kind": kind,
+        "owner_id": "researcher-id",
+        "request_id": "request-1",
+        "experiment_id": "experiment-1",
+        **fields,
+    }
+
+
 @pytest.fixture
-def task_queue_add(mocker):
-    return mocker.patch("fedbiomed.common.tasks_queue.TasksQueue.add")
+def submit(mocker, node_env):
+    return mocker.patch.object(node_env.node._jobs, "submit", return_value="job_1")
 
 
-def test_node_add_task_normal_case_scenario(task_queue_add, node_env):
-    """Tests add_task method (in the normal case scenario)"""
+def test_node_add_task_submits_the_request_and_logs_it(mocker, submit, node_env):
+    """`add_task` stores the request as a job of its kind"""
+    security_event = mocker.patch("fedbiomed.node.node.logger.security_event")
+    request = replace(train_request, request_id="request-1")
 
-    node_env.node.add_task(train_request)
-    task_queue_add.assert_called_once_with(train_request)
+    node_env.node.add_task(request)
 
-
-@pytest.mark.parametrize("request_", [train_request, secagg_request])
-def test_node_on_message_normal_case_scenario_train_secagg_reply(
-    task_queue_add, node_env, request_
-):
-    """Tests `on_message` method (normal case scenario), with train/secagg command"""
-    message = request_.to_dict()
-
-    # action
-    node_env.node.on_message(message)
-
-    # checks
-    task_queue_add.assert_called_once_with(Message.from_dict(message))
+    submit.assert_called_once_with(
+        "TrainRequest",
+        request.to_dict(),
+        request_id="request-1",
+        owner_id=request.researcher_id,
+        experiment_id=request.experiment_id,
+    )
+    assert security_event.call_args.kwargs["operation"] == "task_queued"
 
 
-def test_node_on_message_normal_case_scenario_ping(node_env):
-    """Tests `on_message` method (normal case scenario), with ping command"""
+@pytest.mark.parametrize(
+    "request_",
+    [
+        train_request,
+        secagg_request,
+        fa_request,
+        preproc_request,
+        ping_request,
+        list_request,
+        search_request,
+        tp_status_request,
+        secagg_delete_request,
+    ],
+    ids=lambda r: type(r).__name__,
+)
+def test_node_on_message_submits_requests_as_jobs(submit, node_env, request_):
+    """Every request kind is a job; none is answered on the transport thread"""
+    node_env.node.on_message(request_.to_dict())
 
-    # action
-    node_env.node.on_message(ping_request.to_dict())
-    node_env.grpc_send.assert_called_once()
+    submit.assert_called_once()
+    assert submit.call_args.args == (type(request_).__name__, request_.to_dict())
+    node_env.grpc_send.assert_not_called()
 
 
-def test_node_on_message_train_logs_request_lifecycle(mocker, task_queue_add, node_env):
+def test_node_on_message_train_logs_request_lifecycle(mocker, submit, node_env):
     """Tests that train requests emit the new structured debug logs."""
     # Own id: expecting it via the same getattr would compare None to None.
     request = replace(train_request, request_id="request-1")
@@ -390,7 +433,7 @@ def test_node_on_message_train_logs_request_lifecycle(mocker, task_queue_add, no
 
     node_env.node.on_message(request.to_dict())
 
-    task_queue_add.assert_called_once()
+    submit.assert_called_once()
 
     debug_calls = logger_debug.call_args_list
     assert any(
@@ -414,36 +457,35 @@ def test_node_on_message_train_logs_request_lifecycle(mocker, task_queue_add, no
     )
 
 
-def test_node_on_message_normal_case_scenario_secagg_delete(mocker, node_env):
-    """Tests `on_message` method (normal case scenario), with secagg-delete command"""
-    skm = mocker.patch("fedbiomed.node.node.SecaggManager")
-    skm.return_value.return_value.remove.return_value = True
-    node_env.node.on_message(secagg_delete_request.to_dict())
-    node_env.grpc_send.assert_called_once()
+def test_node_on_message_request_that_cannot_be_queued_is_an_error(submit, node_env):
+    """The researcher gets an error, without the internal cause"""
+    submit.side_effect = FedbiomedTaskQueueError("disk full at /secret/path")
+
+    node_env.node.on_message(replace(ping_request, request_id="request-1").to_dict())
+
+    error = node_env.grpc_send.call_args.args[1]
+    assert isinstance(error, ErrorMessage)
+    assert error.errnum == ErrorNumbers.FB300.name
+    assert error.request_id == "request-1"
+    assert "/secret/path" not in error.extra_msg
 
 
-def test_node_on_message_normal_case_scenario_search(node_env):
-    """Tests `on_message` method (normal case scenario), with search command"""
-    # action
-    node_env.node.on_message(search_request.to_dict())
-    node_env.grpc_send.assert_called_once()
-
-
-def test_node_on_message_normal_case_scenario_list(node_env):
-    """Tests `on_message` method (normal case scenario), with list command"""
-
-    # action
-    node_env.node.on_message(list_request.to_dict())
-    node_env.grpc_send.assert_called_once()
-
-
-def test_node_on_message_normal_case_scenario_model_status(node_env):
-    """Tests normal case scenario, if command is equals to 'training-plan-status"""
-
-    node_env.node.on_message(tp_status_request.to_dict())
-    node_env.model_manager.reply_training_plan_status_request.assert_called_once_with(
-        tp_status_request
+def test_node_on_message_overlay_goes_to_the_n2n_router(submit, node_env):
+    """Overlay messages stay control messages, not jobs"""
+    overlay = OverlayMessage(
+        researcher_id="researcher-id",
+        node_id="other-node",
+        dest_node_id="test-id",
+        overlay=b"payload",
+        setup=True,
+        salt=b"",
+        nonce=b"",
     )
+
+    node_env.node.on_message(overlay.to_dict())
+
+    node_env.node._n2n_router.submit.assert_called_once_with(overlay)
+    submit.assert_not_called()
 
 
 def test_node_on_message_unknown_command(node_env):
@@ -455,6 +497,7 @@ def test_node_on_message_unknown_command(node_env):
     node_env.node.on_message(ping_reply.to_dict())
     error = node_env.grpc_send.call_args.args[1]
     assert isinstance(error, ErrorMessage)
+    assert error.errnum == ErrorNumbers.FB301.name
 
 
 def test_node_on_message_fail_msg_not_deserializable(node_env):
@@ -466,174 +509,153 @@ def test_node_on_message_fail_msg_not_deserializable(node_env):
 
     error = node_env.grpc_send.call_args.args[1]
     assert isinstance(error, ErrorMessage)
-
-
-@pytest.fixture
-def round_class(mocker):
-    """The `Round` class the node builds, mocked, with no history monitor set up."""
-    mocker.patch(
-        "fedbiomed.node.history_monitor.HistoryMonitor.__init__",
-        spec=True,
-        return_value=None,
-    )
-    round_class = mocker.patch("fedbiomed.node.node.Round", autospec=True)
-    round_class.return_value.initialize_arguments.return_value = None
-    return round_class
-
-
-def test_node_parser_task_train_create_round(round_class, node_env):
-    """Tests if rounds are created accordingly - running normal case scenario
-    (in `parser_task_train` method)"""
-    round_ = node_env.node.parser_task_train(train_request)
-
-    assert isinstance(round_, Round)
-    round_class.assert_called_once()
-
-
-def test_node_parser_task_train_no_dataset_found(mocker, node_env):
-    """Tests parser_task_train method, case where no dataset has been found"""
-    mocker.patch(
-        "fedbiomed.node.history_monitor.HistoryMonitor.__init__", return_value=None
-    )
-    mocker.patch("fedbiomed.node.round.Round.__init__", return_value=None)
-    node_env.node.dataset_manager = MagicMock()
-    node_env.node.dataset_manager.get_dataset.return_value = None
-    logger_error = mocker.patch("fedbiomed.node.node.logger.error")
-
-    node_env.node.parser_task_train(train_request)
-
-    messages = [call.args[0] for call in logger_error.call_args_list]
-    assert any(ErrorNumbers.FB313.value in m for m in messages)
-    error = node_env.grpc_send.call_args.args[1]
-    assert isinstance(error, ErrorMessage)
-
-
-def test_node_parser_task_train_initialize_arguments_failure_returns_none_and_sends_error(
-    mocker, round_class, node_env
-):
-    """If Round.initialize_arguments raises, parser_task_train must send an error and return None."""
-    round_class.return_value.initialize_arguments.side_effect = Exception(
-        "init-args-boom"
-    )
-    logger_error = mocker.patch("fedbiomed.node.node.logger.error")
-    logger_debug = mocker.patch("fedbiomed.node.node.logger.debug")
-
-    round_ = node_env.node.parser_task_train(train_request)
-
-    assert round_ is None
-    assert logger_error.called
-    assert logger_debug.called
-
-    error = node_env.grpc_send.call_args.args[1]
-    assert isinstance(error, ErrorMessage)
+    assert error.errnum == ErrorNumbers.FB301.name
 
 
 @pytest.mark.parametrize(
-    "secagg_arguments,round_",
-    [
-        (
-            {
-                "secagg_servkey_id": None,
-                "secagg_random": None,
-                "secagg_clipping_range": None,
-            },
-            1,
-        ),
-        (None, 0),
-    ],
+    "status", [JobStatus.SUCCEEDED, JobStatus.FAILED], ids=["succeeded", "failed"]
 )
-def test_node_parser_task_train_maps_request_to_round_arguments(
-    round_class, node_env, secagg_arguments, round_
-):
-    """A train request is mapped field by field onto the Round constructor,
-    with and without secagg arguments."""
+def test_node_on_job_done_sends_the_reply(mocker, node_env, status):
+    """A reply the job returned is sent as is, failed or not"""
+    security_event = mocker.patch("fedbiomed.node.node.logger.security_event")
+    reply = SecaggDeleteReply(
+        researcher_id="researcher-id",
+        node_id="test-id",
+        node_name="test-name",
+        secagg_id="s",
+        success=status == JobStatus.SUCCEEDED,
+        request_id="request-1",
+    )
 
-    request_dict = {
-        "protocol_version": str(__messaging_protocol_version__),
-        "model_args": {"lr": 0.1},
-        "training_args": {"some_value": 1234},
-        "training_plan": "TP",
-        "training_plan_class": "my_test_training_plan",
-        "params": {"x": 0},
-        "experiment_id": "experiment_id_1234",
-        "state_id": None,
-        "secagg_arguments": secagg_arguments,
-        "round": round_,
-        "random_seed": 42,
-        "researcher_id": "researcher_id_1234",
-        "dataset_id": "dataset_id_1234",
-        "training": True,
-        "aggregator_args": {},
-        "optim_aux_var": None,
+    node_env.node._on_job_done(_job(), JobOutcome("job_1", status, reply))
+
+    assert _sent(node_env.grpc_send) == [reply]
+    assert security_event.call_args.kwargs["operation"] == "SecaggDeleteReply_sent"
+
+
+@pytest.mark.parametrize(
+    "errnum, sent_errnum",
+    [("FB313", "FB313"), ("not-a-code", "FB300"), (None, "FB300")],
+    ids=["known", "unknown", "none"],
+)
+def test_node_on_job_done_sends_an_error_reply(node_env, errnum, sent_errnum):
+    """An error reply keeps its error number, or falls back to FB300"""
+    error = ErrorMessage(
+        researcher_id="researcher-id",
+        node_id="test-id",
+        node_name="test-name",
+        extra_msg="no data",
+        errnum=errnum,
+        request_id="request-1",
+    )
+
+    node_env.node._on_job_done(
+        _job(), JobOutcome("job_1", JobStatus.FAILED, error, "no data")
+    )
+
+    (sent,) = _sent(node_env.grpc_send)
+    assert isinstance(sent, ErrorMessage)
+    assert (sent.errnum, sent.extra_msg) == (sent_errnum, "no data")
+    assert (sent.request_id, sent.researcher_id) == ("request-1", "researcher-id")
+
+
+def test_node_on_job_done_exception_is_a_round_error(node_env):
+    """A job that raised is answered FB300, as the task loop did"""
+    node_env.node._on_job_done(
+        _job(), JobOutcome("job_1", JobStatus.FAILED, None, "boom")
+    )
+
+    (sent,) = _sent(node_env.grpc_send)
+    assert isinstance(sent, ErrorMessage)
+    assert (sent.errnum, sent.extra_msg) == ("FB300", "Round error: boom")
+    assert sent.request_id == "request-1"
+
+
+def test_node_on_job_done_cancel_is_answered_fb328(node_env):
+    """A cancelled job is answered FB328, whatever it returned"""
+    reply = PingReply(
+        researcher_id="researcher-id", node_id="test-id", node_name="test-name"
+    )
+    message = "Job job_1 cancelled by node_cli: operator"
+
+    node_env.node._on_job_done(
+        _job(), JobOutcome("job_1", JobStatus.CANCELLED, reply, message)
+    )
+
+    (sent,) = _sent(node_env.grpc_send)
+    assert isinstance(sent, ErrorMessage)
+    assert sent.errnum == "FB328"
+    assert message in sent.extra_msg
+    assert sent.request_id == "request-1"
+
+
+def test_node_init_ends_the_jobs_a_previous_run_left(mocker, node_env):
+    """Jobs left active by a stopped node are ended when the next one starts"""
+    store = JobStore(
+        node_env.node_config.getpath("default", "db"),
+        os.path.join(node_env.node_config.root, JOBS_FOLDER_NAME),
+    )
+    running = store.create("TrainRequest", status=JobStatus.RUNNING)
+    queued = store.create("PingRequest", owner_id="researcher-id")
+    security_event = mocker.patch("fedbiomed.node.node.logger.security_event")
+
+    node = Node(node_env.node_config)
+    node.stop_jobs("test")
+
+    for job in (running, queued):
+        assert store.get(job["job_id"])["status"] == JobStatus.INTERRUPTED.value
+    interrupted = [
+        c.kwargs["job_id"]
+        for c in security_event.call_args_list
+        if c.kwargs.get("operation") == "job_interrupted"
+    ]
+    assert interrupted == [running["job_id"], queued["job_id"]]
+
+
+def test_node_task_manager_runs_jobs_until_stopped(node_env):
+    """Requests are run by the workers and answered; `stop_jobs` ends the loop"""
+    thread = threading.Thread(target=node_env.node.task_manager, daemon=True)
+    thread.start()
+    request = replace(ping_request, request_id="request-1")
+
+    node_env.node.on_message(request.to_dict())
+
+    _wait_for(lambda: node_env.grpc_send.called)
+    (reply,) = _sent(node_env.grpc_send)
+    assert isinstance(reply, PingReply)
+    assert (reply.request_id, reply.node_id) == ("request-1", "test-id")
+
+    node_env.node.stop_jobs("test")
+    thread.join(5)
+    assert not thread.is_alive()
+
+
+def test_node_forwards_job_scalars_to_the_researcher(node_env):
+    """Scalars published by a job reach the researcher as feedback"""
+    scalar = {
+        "node_id": "test-id",
+        "node_name": "test-name",
+        "experiment_id": "experiment-1",
+        "train": True,
+        "test": False,
+        "test_on_global_updates": False,
+        "test_on_local_updates": False,
+        "metric": {"loss": 0.5},
+        "iteration": 1,
+        "epoch": 1,
+        "num_samples_trained": 10,
+        "total_samples": 10,
+        "batch_samples": 10,
+        "num_batches": 1,
     }
 
-    node_env.node.parser_task_train(TrainRequest(**request_dict))
+    node_env.node._events.publish(JobTopic.LOG_SCALAR, scalar, _job("TrainRequest"))
 
-    round_class.assert_called_once_with(
-        root_dir=node_env.node_config.root,
-        db=node_env.node_config.get("default", "db"),
-        node_id=node_env.node_config.get("default", "id"),
-        node_name=node_env.node_config.get("default", "name"),
-        training_plan=request_dict["training_plan"],
-        training_plan_class=request_dict["training_plan_class"],
-        model_kwargs=request_dict["model_args"],
-        training_kwargs=request_dict["training_args"],
-        training=True,
-        dataset_entry=database_id,
-        params=request_dict["params"],
-        experiment_id=request_dict["experiment_id"],
-        researcher_id=request_dict["researcher_id"],
-        history_monitor=ANY,
-        aggregator_args=None,
-        node_args={},
-        tp_security_manager=ANY,
-        random_seed=request_dict["random_seed"],
-        round_number=round_,
-        dlp_and_loading_block_metadata=None,
-        aux_vars=request_dict["optim_aux_var"],
-    )
-
-
-@pytest.fixture
-def task_queue(mocker):
-    """The node's task queue, mocked."""
-    return SimpleNamespace(
-        get=mocker.patch("fedbiomed.common.tasks_queue.TasksQueue.get"),
-        task_done=mocker.patch("fedbiomed.common.tasks_queue.TasksQueue.task_done"),
-    )
-
-
-def test_node_task_manager_exception_raised_task_queue(task_queue, node_env):
-    """Simulates an Exception (SystemError) triggered by `tasks_queue.get`"""
-    task_queue.get.side_effect = SystemError("mimicking an exception")
-
-    with pytest.raises(SystemError):
-        node_env.node.task_manager()
-
-
-def test_node_task_manager_secagg_exception_raised_task_done(
-    mocker, task_queue, node_env
-):
-    """Tests if an Exception (SystemExit) is triggered when calling
-    `TasksQueue.task_done` method for secagg message"""
-    task_queue.get.return_value = {
-        "protocol_version": "99.99",
-        "researcher_id": "my_test_researcher",
-        "secagg_id": "my_test_secagg",
-        "element": 33,
-        "experiment_id": "my_experiment",
-        "parties": [],
-    }
-    mocker.patch("fedbiomed.node.node.Node._task_secagg", return_value=None)
-    task_queue.task_done.side_effect = SystemExit(
-        "Mimicking an exception happening in `TasksQueue.task_done` method"
-    )
-
-    with pytest.raises(SystemExit):
-        node_env.node.task_manager()
-
-    # No reply is sent when task_done aborts the loop
-    assert node_env.grpc_send.call_count == 0
+    assert node_env.node._events.flush("job_1")
+    (feedback,) = _sent(node_env.grpc_send)
+    assert isinstance(feedback, FeedbackMessage)
+    assert feedback.researcher_id == "researcher-id"
+    assert feedback.scalar.metric == {"loss": 0.5}
 
 
 def test_node_start_messaging_normal_case_scenario(mocker, node_env):
@@ -683,84 +705,6 @@ def test_node_send_error_logs_debug_context(mocker, node_env):
         and call.args[1:] == (errnum.name, None, researcher_id, False, False)
         for call in debug_calls
     )
-
-
-def test_node_task_secagg(mocker, node_env):
-    """A successful setup sends the reply back, tagged with the request id."""
-    secagg_setup = mocker.patch("fedbiomed.node.node.SecaggSetup")
-    setup = MagicMock()
-    secagg_setup.return_value.return_value = setup
-    reply = setup.setup.return_value
-
-    node_env.node._task_secagg(secagg_request)
-
-    assert node_env.grpc_send.call_args.args[1] is reply
-    assert reply.request_id == secagg_request.request_id
-
-
-def test_node_task_secagg_setup_failure_replies_with_an_error(mocker, node_env):
-    secagg_setup = mocker.patch("fedbiomed.node.node.SecaggSetup")
-    secagg_setup.return_value.return_value.setup.side_effect = Exception
-
-    node_env.node._task_secagg(secagg_request)
-
-    error = node_env.grpc_send.call_args.args[1]
-    assert isinstance(error, ErrorMessage)
-
-
-def test_node_task_secagg_delete(mocker, node_env):
-    """Tests `_task_secagg_delete` failure replies"""
-
-    request = SecaggDeleteRequest(
-        protocol_version=str(__messaging_protocol_version__),
-        researcher_id="party1",
-        secagg_id="my_dummy_secagg_id",
-        request_id="request",
-        element=0,
-        experiment_id="my_test_experiment",
-    )
-
-    # Remove fails since there is no registry in DB
-    node_env.node._task_secagg_delete(request)
-    error = node_env.grpc_send.call_args.args[1]
-    assert isinstance(error, ErrorMessage)
-    node_env.grpc_send.reset_mock()
-
-    # Remove reports failure
-    skm = mocker.patch("fedbiomed.node.node.SecaggManager")
-    skm.return_value.return_value.remove.return_value = False
-    node_env.node._task_secagg_delete(request)
-    error = node_env.grpc_send.call_args.args[1]
-    assert isinstance(error, ErrorMessage)
-
-
-def test_node_on_message_fa_request(mocker, node_env):
-    """Tests `on_message` method with FARequest"""
-    mock_add_task = mocker.patch.object(node_env.node, "add_task")
-
-    node_env.node.on_message(fa_request.to_dict())
-
-    mock_add_task.assert_called_once()
-    assert isinstance(mock_add_task.call_args.args[0], FARequest)
-
-
-@pytest.mark.parametrize(
-    "request_, job",
-    [(fa_request, "FAJob"), (preproc_request, "PreprocJob")],
-    ids=["federated_analytics", "preprocessing"],
-)
-def test_node_task_manager_runs_the_job_and_replies(
-    mocker, task_queue, node_env, request_, job
-):
-    """Tests `task_manager` runs the request's job and sends its reply"""
-    task_queue.get.side_effect = [request_, SystemExit]
-    job_instance = mocker.patch(f"fedbiomed.node.node.{job}").return_value
-
-    with pytest.raises(SystemExit):
-        node_env.node.task_manager()
-
-    job_instance.run.assert_called_once()
-    node_env.grpc_send.assert_called_once()
 
 
 @pytest.fixture
