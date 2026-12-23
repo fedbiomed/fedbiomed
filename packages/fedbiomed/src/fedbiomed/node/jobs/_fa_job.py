@@ -20,19 +20,22 @@ from fedbiomed.common.dataloadingplan import DataLoadingPlan
 from fedbiomed.common.dataset import REGISTRY_CONTROLLERS, Dataset
 from fedbiomed.common.dataset_types import DataReturnFormat
 from fedbiomed.common.exceptions import FedbiomedSecureAggregationError
+from fedbiomed.common.jobs import JobContext
 from fedbiomed.common.logger import logger
 from fedbiomed.common.message import ErrorMessage, FAReply, FARequest
 from fedbiomed.common.utils import flatten_fa_output
 from fedbiomed.node.dataset_manager import DatasetManager
 from fedbiomed.node.secagg import SecaggRound
 
-from ._base_job import _BaseJob, _InternalJobError
+from ._base_job import NodeJobDeps, _DatasetJob, _InternalJobError
 
 
-class FAJob(_BaseJob):
+class FAJob(_DatasetJob):
     """
     Represents the analytics execution performed by a node in a Federated Analytics job.
     """
+
+    kind = FARequest.__name__
 
     def __init__(
         self,
@@ -76,6 +79,22 @@ class FAJob(_BaseJob):
         self._secagg_active = secagg_active
         self._force_secagg = force_secagg
         self._secagg_arguments = secagg_arguments
+
+    @classmethod
+    def create(cls, ctx: JobContext, request: FARequest, deps: NodeJobDeps) -> "FAJob":
+        config = deps.context.config
+        return cls(
+            root_dir=config.root,
+            dataset_manager=deps.context.dataset_manager,
+            node_id=deps.node_id,
+            node_name=deps.node_name,
+            request=request,
+            allow_fa=config.getbool("security", "allow_federated_analytics"),
+            db=config.getpath("default", "db"),
+            secagg_active=config.getbool("security", "secure_aggregation"),
+            force_secagg=config.getbool("security", "force_secure_aggregation"),
+            secagg_arguments=request.get_param("secagg_arguments"),
+        )
 
     def _build_args_for_dataset(self, dataset_entry: dict) -> dict:
         """Extract dataset constructor arguments from a dataset registry entry.
@@ -234,7 +253,14 @@ class FAJob(_BaseJob):
 
     def run(self) -> FAReply | ErrorMessage:
         """Run FA job and return FAReply message or ErrorMessage in case of failure."""
+        logger.security_event(operation="federated_analytics_start", status="initiated")
+        reply = self._run_analytics()
+        logger.security_event(
+            operation="federated_analytics_complete", status="success"
+        )
+        return reply
 
+    def _run_analytics(self) -> FAReply | ErrorMessage:
         if not self._allow_fa:
             return self._build_error_msg(
                 "Federated Analytics are not allowed on this node by node configuration.",
