@@ -7,8 +7,7 @@ Core code of the node component.
 
 import enum
 import os
-import time
-import traceback
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Dict, List, Optional, Union
@@ -22,41 +21,24 @@ from fedbiomed.common.certificate_manager import (
     expiring_certificates,
     is_loopback_name,
 )
-from fedbiomed.common.constants import ComponentType, ErrorNumbers
+from fedbiomed.common.constants import JOBS_FOLDER_NAME, ComponentType, ErrorNumbers
 from fedbiomed.common.exceptions import FedbiomedCertificateError, FedbiomedError
-from fedbiomed.common.logger import logger
-from fedbiomed.common.message import (
-    AdditiveSSSetupRequest,
-    ApprovalRequest,
-    ErrorMessage,
-    FARequest,
-    ListReply,
-    ListRequest,
-    Message,
-    OverlayMessage,
-    PingReply,
-    PingRequest,
-    PreprocRequest,
-    SearchReply,
-    SearchRequest,
-    SecaggDeleteReply,
-    SecaggDeleteRequest,
-    SecaggReply,
-    SecaggRequest,
-    TrainingPlanStatusRequest,
-    TrainRequest,
+from fedbiomed.common.jobs import (
+    EventBus,
+    JobManager,
+    JobOutcome,
+    JobStatus,
+    JobStore,
+    JobTopic,
 )
+from fedbiomed.common.logger import logger
+from fedbiomed.common.message import ErrorMessage, Message, OverlayMessage
 from fedbiomed.common.synchro import EventWaitExchange
-from fedbiomed.common.tasks_queue import TasksQueue
 from fedbiomed.common.utils import read_file
 from fedbiomed.node.config import NodeConfig
 from fedbiomed.node.dataset_manager import DatasetManager
-from fedbiomed.node.history_monitor import HistoryMonitor
-from fedbiomed.node.jobs import FAJob, PreprocJob
+from fedbiomed.node.jobs import FeedbackForwarder, NodeJobDeps, build_router
 from fedbiomed.node.requests import NodeToNodeRouter
-from fedbiomed.node.round import Round
-from fedbiomed.node.secagg import SecaggSetup
-from fedbiomed.node.secagg_manager import SecaggManager
 from fedbiomed.node.training_plan_security_manager import TrainingPlanSecurityManager
 from fedbiomed.transport.client import (
     ClientStatus,
@@ -305,9 +287,8 @@ class Node:
     """Core code of the node component.
 
     Defines the behaviour of the node, while communicating
-    with the researcher through the `Messaging`, parsing messages from the researcher,
-    either treating them instantly or queuing them,
-    executing tasks requested by researcher stored in the queue.
+    with the researcher through the `Messaging`: each request of the researcher
+    is run as a job of the job engine, in the `long` or the `immediate` lane.
 
     Owns a `NodeContext`: the local state it operates on.
     """
@@ -335,11 +316,6 @@ class Node:
         self._context = NodeContext(config)
         self._node_id = self.config.get("default", "id")
         self._node_name = self.config.get("default", "name")
-
-        self._tasks_queue = TasksQueue(
-            os.path.join(self.config.root, "var", f"queue_{self._node_id}"),
-            str(os.path.join(self.config.root, "var", "tmp")),
-        )
 
         try:
             researcher = self._researcher_credentials()
@@ -392,6 +368,55 @@ class Node:
             node_name=self._node_name,
             config_path=self.config.root,
         )
+
+        self._init_jobs()
+
+    def _init_jobs(self) -> None:
+        """Builds the job engine, then ends the jobs a previous run left active.
+
+        Recovery runs here, before messaging starts, so it never ends a job received
+        by this run.
+        """
+        store = JobStore(
+            self.config.getpath("default", "db"),
+            os.path.join(self.config.root, JOBS_FOLDER_NAME),
+        )
+        self._events = EventBus(store)
+        self._events.subscribe(
+            FeedbackForwarder(self._grpc_client.send), topic=JobTopic.LOG
+        )
+        deps = NodeJobDeps(
+            context=self._context,
+            node_id=self._node_id,
+            node_name=self._node_name,
+            node_args=self.node_args,
+            n2n_router=self._n2n_router,
+            grpc_client=self._grpc_client,
+            pending_requests=self._pending_requests,
+            controller_data=self._controller_data,
+        )
+        self._jobs = JobManager(
+            store,
+            build_router(deps),
+            events=self._events,
+            slots={"long": 1, "immediate": 1},
+            wrap=self._job_context,
+            on_done=self._on_job_done,
+        )
+
+        # Recover jobs left active by a previous run,
+        # before messaging starts, so this
+        for job in self._jobs.recover():
+            logger.security_event(
+                operation="job_interrupted",
+                status=job["status"],
+                researcher_id=job.get("owner_id"),
+                job_id=job["job_id"],
+                message_type=job["kind"],
+                experiment_id=job.get("experiment_id"),
+                request_id=job.get("request_id"),
+            )
+        store.purge(older_than_days=30)
 
     def _researcher_credentials(self) -> ResearcherCredentials:
         """Builds the researcher connection credentials.
@@ -514,13 +539,19 @@ class Node:
     def tp_security_manager(self, manager: TrainingPlanSecurityManager) -> None:
         self._context.tp_security_manager = manager
 
-    def add_task(self, task: dict):
-        """Adds a task to the pending tasks queue.
+    def add_task(self, task: Message) -> None:
+        """Submits a request as a job, in the lane of its job class.
 
         Args:
-            task: A `Message` object describing a training task
+            task: Request of the researcher.
         """
-        self._tasks_queue.add(task)
+        self._jobs.submit(
+            task.__name__,
+            task.to_dict(),
+            request_id=getattr(task, "request_id", None),
+            owner_id=getattr(task, "researcher_id", None),
+            experiment_id=getattr(task, "experiment_id", None),
+        )
         # Log task added to queue
         logger.security_event(
             operation="task_queued",
@@ -534,12 +565,9 @@ class Node:
     def on_message(self, msg: dict):
         """Handler to be used with `Messaging` class (ie the messager).
 
-        Called when a  message arrives through the `Messaging`.
-        It reads and triggers instructions received by node from Researcher,
-        mainly:
-        - ping requests,
-        - train requests (then a new task will be added on node's task queue),
-        - search requests (for searching data in node's database).
+        Called when a  message arrives through the `Messaging`. Overlay messages go
+        to the node-to-node router; every request with a job class is submitted as a
+        job, replied to when the job ends; anything else is answered with an error.
 
         Args:
             msg: Incoming message from Researcher.
@@ -581,103 +609,16 @@ class Node:
                 )
 
                 match message.__name__:
-                    case (
-                        TrainRequest.__name__
-                        | SecaggRequest.__name__
-                        | AdditiveSSSetupRequest.__name__
-                        | FARequest.__name__
-                        | PreprocRequest.__name__
-                    ):
+                    case OverlayMessage.__name__:
+                        self._n2n_router.submit(message)
+                    case kind if self._jobs.accepts(kind):
                         logger.debug(
                             "Queueing node task type=%s req=%s experiment=%s",
-                            message.__name__,
+                            kind,
                             getattr(message, "request_id", None),
                             getattr(message, "experiment_id", None),
                         )
-                        self.add_task(message)
-                    case SecaggDeleteRequest.__name__:
-                        self._task_secagg_delete(message)
-                    case OverlayMessage.__name__:
-                        self._n2n_router.submit(message)
-                    case SearchRequest.__name__:
-                        databases = self.dataset_manager.search_by_tags(message.tags)
-                        if len(databases) != 0:
-                            databases = (
-                                self.dataset_manager.obfuscate_private_information(
-                                    databases
-                                )
-                            )
-                        reply = SearchReply(
-                            request_id=message.request_id,
-                            node_id=self._node_id,
-                            node_name=self._node_name,
-                            researcher_id=message.researcher_id,
-                            databases=databases,
-                            count=len(databases),
-                        )
-                        self._grpc_client.send(reply)
-                        # Log outgoing reply
-                        logger.security_event(
-                            operation="SearchReply_sent",
-                            status="sent",
-                        )
-                    case ListRequest.__name__:
-                        # Get list of all datasets
-                        databases = self.dataset_manager.list_my_datasets(verbose=False)
-                        databases = self.dataset_manager.obfuscate_private_information(
-                            databases
-                        )
-                        reply = ListReply(
-                            success=True,
-                            request_id=message.request_id,
-                            node_id=self._node_id,
-                            node_name=self._node_name,
-                            researcher_id=message.researcher_id,
-                            databases=databases,
-                            count=len(databases),
-                        )
-                        self._grpc_client.send(reply)
-                        # Log outgoing reply
-                        logger.security_event(
-                            operation="ListReply_sent",
-                            status="sent",
-                        )
-
-                    case PingRequest.__name__:
-                        reply = PingReply(
-                            request_id=message.request_id,
-                            researcher_id=message.researcher_id,
-                            node_id=self._node_id,
-                            node_name=self._node_name,
-                        )
-                        self._grpc_client.send(reply)
-                        # Log outgoing reply
-                        logger.security_event(
-                            operation="PingReply_sent",
-                            status="sent",
-                        )
-                    case ApprovalRequest.__name__:
-                        reply = self.tp_security_manager.reply_training_plan_approval_request(
-                            message
-                        )
-                        self._grpc_client.send(reply)
-                        # Log outgoing reply
-                        logger.security_event(
-                            operation="ApprovalReply_sent",
-                            status="sent",
-                        )
-                    case TrainingPlanStatusRequest.__name__:
-                        reply = (
-                            self.tp_security_manager.reply_training_plan_status_request(
-                                message
-                            )
-                        )
-                        self._grpc_client.send(reply)
-                        # Log outgoing reply
-                        logger.security_event(
-                            operation="TrainingPlanStatusReply_sent",
-                            status="sent",
-                        )
+                        self._submit(message)
                     case _:
                         resid = msg.get("researcher_id", "unknown_researcher_id")
                         self.send_error(
@@ -688,379 +629,78 @@ class Node:
                             request_id=getattr(message, "request_id", None),
                         )
 
-    def _task_secagg_delete(self, msg: SecaggDeleteRequest) -> None:
-        """Parse a given secagg delete task message and execute secagg delete task.
-
-        Args:
-            msg: `SecaggDeleteRequest` message object to parse
-        """
-
-        secagg_id = msg.secagg_id
-
-        reply = {
-            "node_id": self._node_id,
-            "node_name": self._node_name,
-            "researcher_id": msg.researcher_id,
-            "success": True,
-            "secagg_id": secagg_id,
-            "request_id": msg.request_id,
-        }
-
-        secagg_manager = SecaggManager(
-            db=self.config.getpath("default", "db"), element=msg.get_param("element")
-        )()
-
-        status = secagg_manager.remove(
-            secagg_id=secagg_id, experiment_id=msg.get_param("experiment_id")
-        )
-
-        if not status:
-            message = (
-                f"{ErrorNumbers.FB321.value}: no such secagg context "
-                f"element in node database for node_id={self._node_id} "
-                f"for hospital={self._node_name} "
-                f"secagg_id={secagg_id}"
-            )
-            return self.send_error(
-                errnum=ErrorNumbers.FB321,
-                extra_msg=message,
-                researcher_id=msg.researcher_id,
-                request_id=msg.request_id,
-            )
-
-        return self._grpc_client.send(
-            SecaggDeleteReply(**{**reply, "msg": "Secagg context is deleted."})
-        )
-
-    def _task_secagg(self, request: SecaggRequest) -> None:
-        """Parse a given secagg setup task message and execute secagg task.
-
-        Args:
-            request: `SecaggRequest` message object to parse
-        """
-        setup_arguments = request.get_dict()
-        setup_arguments.pop("protocol_version")
-        setup_arguments.pop("request_id")
-
-        # Needed when using node to node communications
-        setup_arguments.update(
-            {
-                "db": self.config.getpath("default", "db"),
-                "node_id": self._node_id,
-                "node_name": self._node_name,
-                "n2n_router": self._n2n_router,
-                "grpc_client": self._grpc_client,
-                "pending_requests": self._pending_requests,
-                "controller_data": self._controller_data,
-            }
-        )
-
+    def _submit(self, message: Message) -> None:
+        """Submits a request as a job; answers an error if it cannot be queued."""
         try:
-            secagg = SecaggSetup(**setup_arguments)()
-            reply: SecaggReply = secagg.setup()
-        except Exception as error_message:
-            error_text = repr(error_message)
-            logger.error(
-                "Secure aggregation setup failed on node=%s req=%s researcher=%s error=%s",
-                self._node_id,
-                request.request_id,
-                request.researcher_id,
-                error_text,
-            )
-            logger.debug(
-                "Secure aggregation setup traceback: %s",
-                traceback.format_exc(),
-            )
-            return self.send_error(
-                errnum=ErrorNumbers.FB318,
-                request_id=request.request_id,
-                researcher_id=request.researcher_id,
-                extra_msg=str(error_message),
+            self.add_task(message)
+        except Exception as e:
+            # Top level of a researcher request: the node must not crash on it,
+            # and the researcher gets no internal detail
+            logger.error(f"Cannot queue {message.__name__}: {e}")
+            self.send_error(
+                ErrorNumbers.FB300,
+                extra_msg=f"{ErrorNumbers.FB300.value}: Request could not be queued",
+                researcher_id=getattr(message, "researcher_id", "<unknown>"),
+                request_id=getattr(message, "request_id", None),
             )
 
-        reply.request_id = request.request_id
-        return self._grpc_client.send(reply)
+    def _job_context(self, job: dict) -> AbstractContextManager:
+        """Security log context of a job."""
+        return logger.security_context(
+            researcher_id=job.get("owner_id"),
+            message_type=job.get("kind"),
+            request_id=job.get("request_id"),
+            experiment_id=job.get("experiment_id"),
+        )
 
-    def parser_task_train(self, msg: TrainRequest) -> Union[Round, None]:
-        """Parses a given training task message to create a round instance
+    def _on_job_done(self, job: dict, outcome: JobOutcome) -> None:
+        """Replies to the request a job ran.
 
         Args:
-            msg: `TrainRequest` message object to parse
-
-        Returns:
-            a `Round` object for the training to perform, or None if no training
+            job: Row of the job.
+            outcome: How the job ended.
         """
-        round_ = None
-        hist_monitor = HistoryMonitor(
-            node_id=self._node_id,
-            node_name=self._node_name,
-            experiment_id=msg.experiment_id,
-            researcher_id=msg.researcher_id,
-            send=self._grpc_client.send,
-        )
-        dataset_id = msg.get_param("dataset_id")
-        data = self.dataset_manager.get_dataset(dataset_id, scope="both")
+        researcher_id = job.get("owner_id") or "<unknown>"
+        request_id = job.get("request_id")
+        reply = outcome.result
+        with self._job_context(job):
+            if outcome.status == JobStatus.CANCELLED:
+                self.send_error(
+                    ErrorNumbers.FB328,
+                    extra_msg=f"{ErrorNumbers.FB328.value}: {outcome.error}",
+                    researcher_id=researcher_id,
+                    request_id=request_id,
+                )
+            elif isinstance(reply, ErrorMessage):
+                self.send_error(
+                    ErrorNumbers.__members__.get(reply.errnum, ErrorNumbers.FB300),
+                    extra_msg=reply.extra_msg,
+                    researcher_id=researcher_id,
+                    request_id=request_id,
+                )
+            elif isinstance(reply, Message):
+                self._grpc_client.send(reply)
+                logger.security_event(operation=f"{reply.__name__}_sent", status="sent")
+            else:
+                self.send_error(
+                    ErrorNumbers.FB300,
+                    extra_msg="Round error: " + (outcome.error or ""),
+                    researcher_id=researcher_id,
+                    request_id=request_id,
+                )
 
-        if data is None:
-            return self.send_error(
-                extra_msg=(
-                    f"{ErrorNumbers.FB313.value}: Did not find proper data in local datasets "
-                    f"on node={self._node_id} for dataset_id={dataset_id}"
-                ),
-                request_id=msg.request_id,
-                researcher_id=msg.researcher_id,
-                errnum=ErrorNumbers.FB313,
-            )
-        logger.debug(
-            "Preparing training round req=%s experiment=%s round=%s dataset=%s training_plan=%s training=%s state_id=%s has_aux_var=%s",
-            msg.request_id,
-            msg.experiment_id,
-            msg.round,
-            dataset_id,
-            msg.get_param("training_plan_class"),
-            bool(msg.get_param("training")),
-            msg.get_param("state_id"),
-            msg.get_param("optim_aux_var") is not None,
-        )
+    def task_manager(self) -> None:
+        """Runs the jobs of the node until `stop_jobs` is called."""
+        self._jobs.serve()
 
-        dlp_and_loading_block_metadata = None
-        if "dlp_id" in data:
-            dlp_and_loading_block_metadata = self.dataset_manager.get_dlp_by_id(
-                data["dlp_id"]
-            )
-        else:
-            logger.debug("No data loading plan metadata for dataset=%s", dataset_id)
+    def stop_jobs(self, reason: str) -> None:
+        """Stops the jobs: running ones end `INTERRUPTED`, queued ones stay queued.
 
-        round_ = Round(
-            root_dir=self.config.root,
-            db=self.config.getpath("default", "db"),
-            node_id=self._node_id,
-            node_name=self._node_name,
-            training_plan=msg.get_param("training_plan"),
-            training_plan_class=msg.get_param("training_plan_class"),
-            model_kwargs=msg.get_param("model_args") or {},
-            training_kwargs=msg.get_param("training_args") or {},
-            training=msg.get_param("training") or False,
-            dataset_entry=data,
-            params=msg.get_param("params"),
-            experiment_id=msg.get_param("experiment_id"),
-            researcher_id=msg.get_param("researcher_id"),
-            history_monitor=hist_monitor,
-            aggregator_args=msg.get_param("aggregator_args") or None,
-            node_args=self.node_args,
-            tp_security_manager=self.tp_security_manager,
-            random_seed=msg.get_param("random_seed"),
-            round_number=msg.get_param("round"),
-            dlp_and_loading_block_metadata=dlp_and_loading_block_metadata,
-            aux_vars=msg.get_param("optim_aux_var"),
-        )
-
-        # the round raises an error if it cannot initialize
-        try:
-            err_msg = round_.initialize_arguments(msg.get_param("state_id"))
-        except Exception:
-            self.send_error(
-                errnum=ErrorNumbers.FB300,
-                extra_msg=f"{ErrorNumbers.FB300.value}: Could not initialize arguments",
-                researcher_id=msg.researcher_id,
-                request_id=msg.request_id,
-            )
-            logger.debug(
-                f"Training round initialize arguments error. Details are: {traceback.format_exc()}"
-            )
-            return None
-
-        if err_msg is not None:
-            self.send_error(
-                errnum=ErrorNumbers.FB300,
-                extra_msg=(
-                    f"{ErrorNumbers.FB300.value}: Could not initialize arguments for training round: {err_msg}"
-                ),
-                researcher_id=msg.researcher_id,
-                request_id=msg.request_id,
-            )
-            return None
-
-        return round_
-
-    def task_manager(self):
-        """Manages training tasks in the queue."""
-
-        while True:
-            item: Message = self._tasks_queue.get()
-            # don't want to treat again in case of failure
-            self._tasks_queue.task_done()
-
-            logger.info(
-                f"[TASKS QUEUE] Task received by task manager: "
-                f"Researcher: {item.researcher_id} "
-                f"Experiment: {item.experiment_id}"
-            )
-
-            # Set security context for all logs in this task
-            with logger.security_context(
-                researcher_id=item.researcher_id,
-                experiment_id=item.experiment_id,
-                request_id=item.request_id,
-            ):
-                try:
-                    match item.__name__:
-                        case TrainRequest.__name__:
-                            round_ = self.parser_task_train(item)
-                            # once task is out of queue, initiate training rounds
-                            if round_ is not None:
-                                # Capture start time
-                                start_time = time.time()
-
-                                # Log training round start
-                                logger.security_event(
-                                    operation="training_round_start",
-                                    status="initiated",
-                                    dataset_id=round_.dataset_entry.get("dataset_id"),
-                                    training_plan_id=item.get_param(
-                                        "training_plan_class"
-                                    ),
-                                    round_number=item.round,
-                                )
-                                logger.debug(
-                                    "Starting node training req=%s experiment=%s round=%s dataset=%s plan=%s",
-                                    item.request_id,
-                                    item.experiment_id,
-                                    item.round,
-                                    round_.dataset_entry.get("dataset_id"),
-                                    item.get_param("training_plan_class"),
-                                )
-                                msg = round_.run_model_training(
-                                    tp_approval=self.config.getbool(
-                                        "security", "training_plan_approval"
-                                    ),
-                                    secagg_insecure_validation=self.config.getbool(
-                                        "security", "secagg_insecure_validation"
-                                    ),
-                                    secagg_active=self.config.getbool(
-                                        "security", "secure_aggregation"
-                                    ),
-                                    force_secagg=self.config.getbool(
-                                        "security", "force_secure_aggregation"
-                                    ),
-                                    secagg_arguments=item.get_param("secagg_arguments"),
-                                )
-                                msg.request_id = item.request_id
-                                self._grpc_client.send(msg)
-
-                                # Calculate duration
-                                duration_seconds = time.time() - start_time
-
-                                # Log training round completion
-                                logger.security_event(
-                                    operation="training_round_complete",
-                                    status="success",
-                                    dataset_id=round_.dataset_entry.get("dataset_id"),
-                                    training_plan_id=item.get_param(
-                                        "training_plan_class"
-                                    ),
-                                    round_number=item.round,
-                                    duration_seconds=round(duration_seconds, 2),
-                                )
-                                logger.debug(
-                                    "Finished node training req=%s experiment=%s round=%s reply_type=%s success=%s duration_s=%.2f",
-                                    item.request_id,
-                                    item.experiment_id,
-                                    item.round,
-                                    msg.__class__.__name__,
-                                    getattr(msg, "success", None),
-                                    duration_seconds,
-                                )
-                                del round_
-
-                        case SecaggRequest.__name__ | AdditiveSSSetupRequest.__name__:
-                            # Log secagg setup start
-                            logger.security_event(
-                                operation="secagg_setup_start",
-                                status="initiated",
-                                secagg_id=getattr(item, "secagg_id", None),
-                            )
-                            self._task_secagg(item)
-                            # Log secagg setup complete
-                            logger.security_event(
-                                operation="secagg_setup_complete",
-                                status="success",
-                                secagg_id=getattr(item, "secagg_id", None),
-                            )
-                        case FARequest.__name__:
-                            # Log federated analytics start
-                            logger.security_event(
-                                operation="federated_analytics_start",
-                                status="initiated",
-                            )
-                            fa_job = FAJob(
-                                root_dir=self.config.root,
-                                dataset_manager=self.dataset_manager,
-                                node_id=self._node_id,
-                                node_name=self._node_name,
-                                request=item,
-                                allow_fa=self.config.getbool(
-                                    "security", "allow_federated_analytics"
-                                ),
-                                db=self.config.getpath("default", "db"),
-                                secagg_active=self.config.getbool(
-                                    "security", "secure_aggregation"
-                                ),
-                                force_secagg=self.config.getbool(
-                                    "security", "force_secure_aggregation"
-                                ),
-                                secagg_arguments=item.get_param("secagg_arguments"),
-                            )
-                            response = fa_job.run()
-                            self._grpc_client.send(response)
-                            # Log federated analytics complete
-                            logger.security_event(
-                                operation="federated_analytics_complete",
-                                status="success",
-                            )
-                            del fa_job
-                        case PreprocRequest.__name__:
-                            # Log preprocessing start
-                            logger.security_event(
-                                operation="preprocessing_start",
-                                status="initiated",
-                            )
-                            preproc_job = PreprocJob(
-                                root_dir=self.config.root,
-                                dataset_manager=self.dataset_manager,
-                                node_id=self._node_id,
-                                node_name=self._node_name,
-                                request=item,
-                                db=self.config.getpath("default", "db"),
-                                allow_preproc=self.config.getbool(
-                                    "security", "allow_preproc"
-                                ),
-                            )
-                            response = preproc_job.run()
-                            self._grpc_client.send(response)
-
-                            # Log preprocessing complete
-                            logger.security_event(
-                                operation="preprocessing_complete",
-                                status="success",
-                            )
-                            del preproc_job
-                        case _:
-                            errmess = (
-                                f"{ErrorNumbers.FB319.value}: Undefined request message"
-                            )
-                            self.send_error(
-                                errnum=ErrorNumbers.FB319, extra_msg=errmess
-                            )
-
-                # TODO: Test exception
-                except Exception as e:
-                    self.send_error(
-                        request_id=item.request_id,
-                        researcher_id=item.researcher_id,
-                        errnum=ErrorNumbers.FB300,
-                        extra_msg="Round error: " + str(e),
-                    )
+        Args:
+            reason: Why the jobs stop, recorded on the interrupted jobs.
+        """
+        self._jobs.shutdown(reason)
+        self._events.close()
 
     def start_protocol(self) -> None:
         """Start the node to node router thread, for handling node to node message"""

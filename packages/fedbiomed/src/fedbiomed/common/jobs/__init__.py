@@ -6,8 +6,9 @@
 from ._context import CancelToken, JobContext, current_job, raise_if_cancelled
 from ._entry import JobEntry, JobEventEntry, JobStatus
 from ._events import EventBus
+from ._job import Job
 from ._manager import JobManager
-from ._router import JobRouter, JobType
+from ._router import JobRouter
 from ._runner import JobOutcome, JobRunner
 from ._store import JobStore
 from ._topics import JobTopic
@@ -15,6 +16,7 @@ from ._topics import JobTopic
 __all__ = [
     "CancelToken",
     "EventBus",
+    "Job",
     "JobContext",
     "JobEntry",
     "JobEventEntry",
@@ -25,7 +27,6 @@ __all__ = [
     "JobStatus",
     "JobStore",
     "JobTopic",
-    "JobType",
     "current_job",
     "raise_if_cancelled",
 ]

@@ -4,7 +4,8 @@ import os
 import threading
 from typing import Any, Dict, List, Optional
 
-from fedbiomed.common.constants import DatasetTypes
+from fedbiomed.common.constants import JOBS_FOLDER_NAME, DatasetTypes
+from fedbiomed.common.jobs import JobStore
 from fedbiomed.node.config import NodeComponent, NodeConfig
 from fedbiomed.node.node import Node
 from fedbiomed.node.node_pm import DEFAULT_NODE_ARGS
@@ -146,6 +147,32 @@ class RunningNode:
         """A dataset registered or derived on the node."""
         return self._node.dataset_manager.get_dataset(dataset_id, scope=scope)
 
+    # --- the node's jobs, as the node CLI or GUI sees them -------------------------
+
+    def jobs(self) -> List[dict]:
+        """Jobs the node recorded, newest first, read from another `JobStore`."""
+        return self._job_store().list(limit=None)
+
+    def job_of(self, request_id: str) -> Optional[dict]:
+        """The job the node recorded for a request, if any."""
+        return next((j for j in self.jobs() if j["request_id"] == request_id), None)
+
+    def cancel_job(self, request_id: str, reason: str = "operator") -> Optional[dict]:
+        """Flags the job of a request for cancel, as the node CLI does.
+
+        Returns:
+            The job's row, or None if no active job answers the request.
+        """
+        return self._job_store().request_cancel(
+            request_id=request_id, source="node_cli", reason=reason
+        )
+
+    def _job_store(self) -> JobStore:
+        """A store of its own on the node database, standing in for another process."""
+        return JobStore(
+            self.get_db(), os.path.join(self._config.root, JOBS_FOLDER_NAME)
+        )
+
     # --- health -----------------------------------------------------------------
 
     def problems(self) -> List[str]:
@@ -161,14 +188,9 @@ class RunningNode:
         return problems
 
     def stop(self) -> None:
-        """Stops the node as far as the node allows.
-
-        The task loop has no stop today: its daemon thread stays blocked on the
-        empty queue. Once the job system exists, `stop_jobs` ends it.
-        """
-        stop_jobs = getattr(self._node, "stop_jobs", None)
-        if callable(stop_jobs):
-            stop_jobs("functional test teardown")
+        """Stops the node's jobs, which ends its task loop, and its transport."""
+        self._node.stop_jobs("functional test teardown")
+        self._task_manager.join(5)
         self._researcher.close()
 
 

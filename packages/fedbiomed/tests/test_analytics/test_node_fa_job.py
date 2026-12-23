@@ -1,7 +1,7 @@
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-
 from fedbiomed.common.constants import (
     DatasetTypes,
     ErrorNumbers,
@@ -95,6 +95,46 @@ def test_fa_job_init(fa_job, fa_job_args, request_args):
     assert fa_job._stats_args == request_args["stats_args"]
     assert fa_job._dataset_schema == request_args["dataset_schema"]
     assert fa_job._allow_fa == fa_job_args["allow_fa"]
+
+
+# ----------------------------- create / run -------------------------
+
+
+def test_create_builds_the_job_from_the_node(request_args):
+    flags = {
+        ("security", "allow_federated_analytics"): False,
+        ("security", "secure_aggregation"): True,
+        ("security", "force_secure_aggregation"): True,
+    }
+    config = MagicMock(root="/root")
+    config.getbool.side_effect = lambda section, key: flags[(section, key)]
+    config.getpath.return_value = "node.db"
+    deps = SimpleNamespace(
+        context=SimpleNamespace(config=config, dataset_manager=MagicMock()),
+        node_id="node_1",
+        node_name="test_node",
+    )
+    request = FARequest(**request_args, secagg_arguments={"secagg_random": 0.5})
+
+    job = FAJob.create(MagicMock(), request, deps)
+
+    assert job._request is request
+    assert (job._dir, job._db) == ("/root", "node.db")
+    assert (job._node_id, job._node_name) == ("node_1", "test_node")
+    assert job._dataset_manager is deps.context.dataset_manager
+    assert (job._allow_fa, job._secagg_active, job._force_secagg) == (False, True, True)
+    assert job._secagg_arguments == {"secagg_random": 0.5}
+    config.getpath.assert_called_once_with("default", "db")
+
+
+def test_run_logs_start_and_complete_around_the_analytics(mocker, fa_job):
+    security_event = mocker.patch("fedbiomed.node.jobs._fa_job.logger.security_event")
+    analytics = mocker.patch.object(fa_job, "_run_analytics", return_value="reply")
+
+    assert fa_job.run() == "reply"
+    analytics.assert_called_once_with()
+    operations = [c.kwargs["operation"] for c in security_event.call_args_list]
+    assert operations == ["federated_analytics_start", "federated_analytics_complete"]
 
 
 # ----------------------------- _build_error_msg ---------------------

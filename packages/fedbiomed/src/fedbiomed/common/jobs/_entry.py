@@ -52,7 +52,7 @@ class JobEntry(DatabaseEntry):
     job_id: Mapped[str] = mapped_column(
         primary_key=True, default_factory=lambda: f"{JOB_PREFIX}{uuid.uuid4()}"
     )
-    # Route key: which job type runs it
+    # Route key: which job class runs it
     kind: Mapped[str]
     # Lane (queue) whose workers run it
     queue: Mapped[str] = mapped_column(default="default")
