@@ -1,50 +1,101 @@
 # This file is originally part of Fed-BioMed
 # SPDX-License-Identifier: Apache-2.0
 
+import os
+import tempfile
+import uuid
 from typing import Dict
+
+from python_minifier import minify
 
 from fedbiomed.common.constants import TrainingPlanApprovalStatus
 from fedbiomed.common.logger import logger
-from fedbiomed.common.message import TrainingPlanStatusRequest
+from fedbiomed.common.message import ApprovalRequest, TrainingPlanStatusRequest
 from fedbiomed.common.training_plans import BaseTrainingPlan
-from fedbiomed.researcher.requests import DiscardOnTimeout
+from fedbiomed.common.utils import import_class_object_from_file
+from fedbiomed.researcher.requests import DiscardOnTimeout, RequestPolicy
 
 from ._job import Job
 
 
 class TrainingPlanApproveJob(Job):
-    """Task for requesting nodes approval for running a given
-    [TrainingPlan][fedbiomed.common.training_plans.BaseTrainingPlan] on these nodes.
-    """
+    """Submit a training plan for review by node operators."""
 
-    def __init__(self, training_plan: BaseTrainingPlan, description: str, **kwargs):
-        """Constructor of the class.
+    def __init__(
+        self,
+        training_plan: BaseTrainingPlan,
+        description: str,
+        *,
+        policies: list[RequestPolicy] | None = None,
+        **kwargs,
+    ) -> None:
+        """Initialize the approval request.
 
         Args:
-            training_plan: an instance of a TrainingPlan object
-            description: human-readable description of the TrainingPlan for the reviewer on the node
-            *args: Positional argument of parent class
-                [`Job`][fedbiomed.researcher.federated_workflows.jobs.Job]
-            **kwargs: Named arguments of parent class. Please see
-                [`Job`][fedbiomed.researcher.federated_workflows.jobs.Job]
+            training_plan: Training plan instance to submit.
+            description: Description for the reviewer.
+            policies: Override the five-second timeout. An empty list disables it.
+            **kwargs: Arguments forwarded to Job.
         """
         super().__init__(**kwargs)
-        self._policies = [DiscardOnTimeout(5)]  # specific policy for TrainingApproval
+        self._policies = [DiscardOnTimeout(5)] if policies is None else policies
         self._training_plan = training_plan
         self._description = description
 
-    def execute(self) -> Dict:
-        """Requests the approval of the provided TrainingPlan.
+    def execute(self) -> dict[str, dict]:
+        """Submit the plan for approval.
 
         Returns:
-            a dictionary of pairs (node_id: status), where status indicates to the researcher
-            that the training plan has been correctly downloaded on the node side.
-            Warning: status does not mean that the training plan is approved, only that it has been added
-            to the "approval queue" on the node side.
+            Submission replies by node ID, or an empty dict if preparation fails.
         """
-        return self._reqs.training_plan_approve(
-            self._training_plan, self._description, self._nodes, self._policies
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = os.path.join(tmp_dir, f"model_{uuid.uuid4()}.py")
+            try:
+                self._training_plan.save_code(path)
+            except Exception as exc:
+                logger.error(f"Cannot save the training plan to a local tmp dir: {exc}")
+                return {}
+
+            try:
+                _, plan = import_class_object_from_file(
+                    path, self._training_plan.__class__.__name__
+                )
+                source = plan.source()
+            except Exception as exc:
+                logger.error(f"Cannot instantiate the training plan: {exc}")
+                return {}
+
+        # Validate the source, then submit the original code for node review.
+        try:
+            minify(
+                source,
+                remove_annotations=False,
+                combine_imports=False,
+                remove_pass=False,
+                hoist_literals=False,
+                remove_object_base=True,
+                rename_locals=False,
+            )
+        except Exception as exc:
+            logger.error(f"This file is not a python file ({exc})")
+            return {}
+
+        message = ApprovalRequest(
+            researcher_id=self._researcher_id,
+            description=str(self._description),
+            training_plan=source,
         )
+        with self._reqs.send(
+            message, self._node_filter, policies=self._policies
+        ) as request:
+            for node_id, error in request.errors().items():
+                logger.info(
+                    f"Node ({node_id}) has returned error {error.errnum}, {error.extra_msg}"
+                )
+            return {
+                node_id: reply.get_dict()
+                for node_id, reply in request.replies().items()
+            }
 
 
 class TrainingPlanCheckJob(Job):

@@ -6,15 +6,10 @@ Implements the message exchanges from researcher to nodes
 """
 
 import json
-import os
-import tempfile
 import threading
 import uuid
 from time import time
 from typing import Any, Callable, Dict, List, Optional, Union
-
-import tabulate
-from python_minifier import minify
 
 from fedbiomed.common.certificate_manager import TrustedCertificateBundle
 from fedbiomed.common.constants import (
@@ -23,22 +18,17 @@ from fedbiomed.common.constants import (
 )
 from fedbiomed.common.logger import logger
 from fedbiomed.common.message import (
-    ApprovalRequest,
     ErrorMessage,
-    ListRequest,
     Message,
-    PingRequest,
     RequestReply,
-    SearchRequest,
 )
 from fedbiomed.common.singleton import SingletonMeta
 from fedbiomed.common.training_plans import BaseTrainingPlan
-from fedbiomed.common.utils import import_class_object_from_file
 from fedbiomed.researcher.config import ResearcherConfig
 from fedbiomed.transport.node_agent import NodeActiveStatus, NodeAgent
 from fedbiomed.transport.server import GrpcServer, SSLCredentials
 
-from ._policies import DiscardOnTimeout, PolicyController, RequestPolicy
+from ._policies import PolicyController, RequestPolicy
 from ._status import PolicyStatus, RequestStatus
 
 # timeout in seconds for checking disconnection and node status changes
@@ -479,13 +469,13 @@ class Requests(metaclass=SingletonMeta):
         Returns:
             List of ID of up and running nodes
         """
-        ping = PingRequest(researcher_id=self._researcher_id)
-        with self.send(ping, policies=[DiscardOnTimeout(5)]) as federated_req:
-            nodes_online = [
-                node_id for node_id, reply in federated_req.replies().items()
-            ]
+        from fedbiomed.researcher.federated_workflows.jobs import PingJob
 
-        return nodes_online
+        return PingJob(
+            researcher_id=self._researcher_id,
+            requests=self,
+            nodes=None,
+        ).execute()
 
     def send(
         self,
@@ -526,35 +516,14 @@ class Requests(metaclass=SingletonMeta):
         Returns:
             A dict with node_id as keys, and list of dicts describing available data as values
         """
-        message = SearchRequest(
+        from fedbiomed.researcher.federated_workflows.jobs import SearchJob
+
+        return SearchJob(
             researcher_id=self._researcher_id,
+            requests=self,
+            nodes=nodes,
             tags=tags,
-        )
-
-        data_found = {}
-        with self.send(message, nodes, policies=[DiscardOnTimeout(5)]) as federated_req:
-            for node_id, reply in federated_req.replies().items():
-                if reply.databases:
-                    data_found[node_id] = reply.databases
-                    logger.info(
-                        "Node selected for training -> {}".format(reply.node_name)
-                        + "\n"
-                        + "Node ID is -> {}".format(reply.node_id)
-                    )
-
-            for node_id, error in federated_req.errors().items():
-                logger.warning(
-                    f"Node with name {error.node_name} has returned an error.\n"
-                    f"Details can be seen below:\n"
-                    f"Node {node_id} has returned error from search request {error.extra_msg}"
-                )
-
-            if not data_found:
-                logger.info(
-                    "No available dataset has found in nodes with tags: {}".format(tags)
-                )
-
-        return data_found
+        ).execute()
 
     def list(self, nodes: Optional[list] = None, verbose: bool = False) -> dict:
         """Lists available data in each node
@@ -566,34 +535,14 @@ class Requests(metaclass=SingletonMeta):
         Returns:
             A dict with node_id as keys, and list of dicts describing available data as values
         """
+        from fedbiomed.researcher.federated_workflows.jobs import ListJob
 
-        message = ListRequest(researcher_id=self._researcher_id)
-
-        data_found = {}
-        with self.send(message, nodes, policies=[DiscardOnTimeout(5)]) as federated_req:
-            for node_id, reply in federated_req.replies().items():
-                data_found[node_id] = reply.databases
-
-        if verbose:
-            for node in data_found:
-                if len(data_found[node]) > 0:
-                    rows = [row.values() for row in data_found[node]]
-                    headers = data_found[node][0].keys()
-                    info = "\n Node: {} | Number of Datasets: {} \n".format(
-                        node, len(data_found[node])
-                    )
-                    logger.info(
-                        info + tabulate.tabulate(rows, headers, tablefmt="grid") + "\n"
-                    )
-                else:
-                    logger.info(
-                        "\n Node: {} | Number of Datasets: {}".format(
-                            node, len(data_found[node])
-                        )
-                        + " No data has been set up for this node."
-                    )
-
-        return data_found
+        return ListJob(
+            researcher_id=self._researcher_id,
+            requests=self,
+            nodes=nodes,
+            verbose=verbose,
+        ).execute()
 
     def training_plan_approve(
         self,
@@ -602,75 +551,28 @@ class Requests(metaclass=SingletonMeta):
         nodes: Optional[List[str]] = None,
         policies: Optional[List] = None,
     ) -> dict:
-        """Send a training plan and a ApprovalRequest message to node(s).
-
-        If a list of node id(s) is provided, the message will be individually sent
-        to all nodes of the list.
-        If the node id(s) list is None (default), the message is broadcast to all nodes.
+        """Submit a training plan for review on the selected nodes.
 
         Args:
-            training_plan: the training plan class to send to the nodes for approval.
-            description: Description of training plan approval request
-            nodes: list of nodes (specified by their UUID)
+            training_plan: Training plan instance to submit.
+            description: Description for the node operators.
+            nodes: Node IDs to contact, or None for all known nodes.
+            policies: Optional request policies, with no timeout by default.
 
         Returns:
-            a dictionary of pairs (node_id: status), where status indicates to the researcher
-            that the training plan has been correctly downloaded on the node side.
-            Warning: status does not mean that the training plan is approved, only that it has been added
-            to the "approval queue" on the node side.
+            Submission replies indexed by node ID. Approval is a separate step.
         """
+        from fedbiomed.researcher.federated_workflows.jobs import TrainingPlanApproveJob
 
-        training_plan_instance = training_plan
-        training_plan_module = "model_" + str(uuid.uuid4())
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            training_plan_file = os.path.join(tmp_dir, training_plan_module + ".py")
-            try:
-                training_plan_instance.save_code(training_plan_file)
-            except Exception as e:
-                logger.error(f"Cannot save the training plan to a local tmp dir : {e}")
-                return {}
-
-            try:
-                _, training_plan_instance = import_class_object_from_file(
-                    training_plan_file, training_plan.__class__.__name__
-                )
-                tp_source = training_plan_instance.source()
-            except Exception as e:
-                logger.error(f"Cannot instantiate the training plan: {e}")
-                return {}
-
-        try:
-            minify(
-                tp_source,
-                remove_annotations=False,
-                combine_imports=False,
-                remove_pass=False,
-                hoist_literals=False,
-                remove_object_base=True,
-                rename_locals=False,
-            )
-        except Exception as e:
-            # minify does not provide any specific exception
-            logger.error(f"This file is not a python file ({e})")
-            return {}
-        # send message to node(s)
-        message = ApprovalRequest(
+        return TrainingPlanApproveJob(
             researcher_id=self._researcher_id,
-            description=str(description),
-            training_plan=tp_source,
-        )
-
-        with self.send(message, nodes, policies=policies) as federated_req:
-            errors = federated_req.errors()
-            replies = federated_req.replies()
-
-            # TODO: Loop over errors and replies
-            for node_id, error in errors.items():
-                logger.info(
-                    f"Node ({node_id}) has returned error {error.errnum}, {error.extra_msg}"
-                )
-
-        return {id: rep.get_dict() for id, rep in replies.items()}
+            requests=self,
+            nodes=nodes,
+            training_plan=training_plan,
+            description=description,
+            # Direct Requests calls historically have no default timeout.
+            policies=policies if policies is not None else [],
+        ).execute()
 
     def add_monitor_callback(
         self, experiment_id: str, callback: Callable[[Dict], None]

@@ -13,7 +13,6 @@ from fedbiomed.common.certificate_manager import (
 )
 from fedbiomed.common.constants import ComponentType, MessageType
 from fedbiomed.common.message import (
-    ApprovalReply,
     ErrorMessage,
     Log,
     Scalar,
@@ -38,12 +37,6 @@ from fedbiomed.researcher.requests import (
     StopOnTimeout,
 )
 from fedbiomed.transport.node_agent import NodeActiveStatus, NodeAgent
-from testsupport.fake_training_plan import FakeTorchTrainingPlan2
-
-
-# for test_request_training_plan_approve
-class TrainingPlanBad:
-    pass
 
 
 def _search_reply(node_id, node_name, count):
@@ -59,16 +52,6 @@ def _search_reply(node_id, node_name, count):
         researcher_id="r-xxx",
         databases=[database] * count,
         count=count,
-    )
-
-
-def _error_message(node_id, node_name):
-    return ErrorMessage(
-        researcher_id="r",
-        node_id=node_id,
-        node_name=node_name,
-        errnum="x",
-        extra_msg="x",
     )
 
 
@@ -214,50 +197,67 @@ def test_request_send(requests_env):
     assert isinstance(request_2, FederatedRequest)
 
 
-def test_request_ping_nodes(requests_env):
-    """Testing ping method"""
+@pytest.mark.parametrize(
+    "method, job_name, kwargs, expected",
+    [
+        ("ping_nodes", "PingJob", {}, {"nodes": None}),
+        ("search", "SearchJob", {"tags": ["test"]}, {"tags": ["test"], "nodes": None}),
+        (
+            "list",
+            "ListJob",
+            {"nodes": [], "verbose": True},
+            {"nodes": [], "verbose": True},
+        ),
+    ],
+)
+def test_request_delegates_to_job(requests_env, method, job_name, kwargs, expected):
+    requests = requests_env.requests
+    with patch(
+        f"fedbiomed.researcher.federated_workflows.jobs.{job_name}", autospec=True
+    ) as job:
+        result = getattr(requests, method)(**kwargs)
 
-    requests_env.requests.ping_nodes()
-    requests_env.fed_req_enter.assert_called_once()
+    job.assert_called_once_with(
+        requests=requests, researcher_id=requests.get_researcher_id(), **expected
+    )
+    job.return_value.execute.assert_called_once_with()
+    assert result is job.return_value.execute.return_value
 
 
-@patch("fedbiomed.researcher.requests.Requests.send")
-def test_request_search(send, requests_env):
-    """Testing search request"""
+@pytest.mark.parametrize("policies", [None, [], [DiscardOnTimeout(15)]])
+def test_request_training_plan_approve(requests_env, policies):
+    requests = requests_env.requests
+    plan = MagicMock(spec=TorchTrainingPlan)
+    with patch(
+        "fedbiomed.researcher.federated_workflows.jobs.TrainingPlanApproveJob",
+        autospec=True,
+    ) as job:
+        result = requests.training_plan_approve(plan, "review", ["node-1"], policies)
 
-    fed_req = MagicMock()
-    fed_req.replies.return_value = {
-        "node-1": _search_reply("node-1", "test-node1", count=2),
-        "node-2": _search_reply("node-2", "test-node2", count=2),
-    }
-    fed_req.errors.return_value = {"node-3": _error_message("node-3", "test-node3")}
-
-    send.return_value.__enter__.return_value = fed_req
-
-    # Test with single node without providing node ids
-    search_result = requests_env.requests.search(tags=["test"])
-    assert "node-2" in search_result.keys()
-    assert "node-1" in search_result.keys()
+    job.assert_called_once_with(
+        requests=requests,
+        researcher_id=requests.get_researcher_id(),
+        nodes=["node-1"],
+        training_plan=plan,
+        description="review",
+        policies=policies or [],
+    )
+    job.return_value.execute.assert_called_once_with()
+    assert result is job.return_value.execute.return_value
 
 
-@patch("tabulate.tabulate")
-@patch("fedbiomed.researcher.requests.Requests.send")
-def test_request_list(send, mock_tabulate, requests_env):
-    """Testing list request"""
-
-    mock_tabulate.return_value = "Test"
-
-    fed_req = MagicMock()
-    # One node with databases, one without
-    fed_req.replies.return_value = {
-        "node-1": _search_reply("node-1", "test-node1", count=2),
-        "node-2": _search_reply("node-2", "test-node2", count=0),
-    }
-    fed_req.errors.return_value = {"node-3": _error_message("node-3", "test-node-3")}
-
-    send.return_value.__enter__.return_value = fed_req
-    r = requests_env.requests.list()
-    assert "node-1" in r
+@pytest.mark.parametrize("nodes", [None, [], ["node-1"]])
+def test_request_search_targets(requests_env, nodes):
+    """Exercise the real wrapper, job and send path up to gRPC node selection."""
+    requests_env.requests.search(tags=["test"], nodes=nodes)
+    if nodes is None:
+        requests_env.grpc_server_get_all_nodes.assert_called_once()
+    else:
+        requests_env.grpc_server_get_all_nodes.assert_not_called()
+    if nodes:
+        requests_env.grpc_server_get_node.assert_called_once_with(ANY, "node-1")
+    else:
+        requests_env.grpc_server_get_node.assert_not_called()
 
 
 @patch("fedbiomed.researcher.monitor.Monitor.__init__")
@@ -307,49 +307,6 @@ def test_request_remove_monitor_callback(
     assert requests_env.requests._monitor_message_callbacks == {}, (
         "Monitor callback hasn't been removed"
     )
-
-
-@patch("fedbiomed.researcher.requests.Requests.send")
-@patch("fedbiomed.researcher.requests._requests.import_class_object_from_file")
-@patch("fedbiomed.researcher.requests._requests.minify", return_value="hello")
-def test_request_training_plan_approve(mock_minify, mock_import, send, requests_env):
-    """Testing training_plan_approve method"""
-
-    # model is not a TrainingPlan
-    result = requests_env.requests.training_plan_approve(
-        TrainingPlanBad, "not a training plan !!"
-    )
-    assert result == {}
-
-    fed_req = MagicMock()
-    send.return_value.__enter__.return_value = fed_req
-    fed_req.errors.return_value = {"node-3": _error_message("node-3", "test-node-3")}
-
-    fed_req.replies.return_value = {
-        "dummy-id-1": ApprovalReply(
-            **{
-                "node_id": "dummy-id-1",
-                "node_name": "test-node-1",
-                "success": True,
-                "training_plan_id": "id-xx",
-                "message": "hello",
-                "researcher_id": "id",
-                "status": True,
-            }
-        )
-    }
-
-    tp = MagicMock(spec=FakeTorchTrainingPlan2)
-    tp.source.return_value = "TP"
-
-    mock_import.return_value = ("dummy", tp)
-    result = requests_env.requests.training_plan_approve(
-        tp, "test-training-plan-1", nodes=["dummy-id-1"]
-    )
-
-    keys = list(result.keys())
-    assert len(keys) == 1
-    assert result[keys[0]]
 
 
 # -----------------------------------------------------------------------------
