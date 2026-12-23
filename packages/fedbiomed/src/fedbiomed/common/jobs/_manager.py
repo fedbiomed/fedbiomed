@@ -6,7 +6,7 @@
 import os
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, Type
 
 from fedbiomed.common.constants import ErrorNumbers
 from fedbiomed.common.exceptions import FedbiomedTaskQueueError
@@ -15,7 +15,8 @@ from fedbiomed.common.logger import logger
 from ._context import CancelToken, cancel_message
 from ._entry import JobStatus
 from ._events import EventBus
-from ._router import JobRouter, JobType
+from ._job import Job
+from ._router import JobRouter
 from ._runner import (
     JobOutcome,
     JobRunner,
@@ -89,7 +90,7 @@ class JobManager:
     # Jobs
 
     def accepts(self, kind: str) -> bool:
-        """Tells whether a job type is registered for `kind`."""
+        """Tells whether a job class is registered for `kind`."""
         return self._router.has(kind)
 
     def submit(
@@ -101,10 +102,10 @@ class JobManager:
         owner_id: Optional[str] = None,
         experiment_id: Optional[str] = None,
     ) -> str:
-        """Queues a job for the workers of its job type's queue.
+        """Queues a job for the workers of its job class's queue.
 
         Args:
-            kind: Job kind, routed to its job type.
+            kind: Job kind, routed to its job class.
             payload: Request of the job.
             request_id: Id of the request the job answers.
             owner_id: Who submits it.
@@ -114,14 +115,14 @@ class JobManager:
             The job id.
         """
         self._raise_if_stopped()
-        job_type = self._router.get(kind)
-        if job_type.queue not in self._slots:
+        job_class = self._router.get(kind)
+        if job_class.queue not in self._slots:
             raise FedbiomedTaskQueueError(
-                f"{ErrorNumbers.FB603.value}: No worker for queue {job_type.queue!r} "
+                f"{ErrorNumbers.FB603.value}: No worker for queue {job_class.queue!r} "
                 f"of job kind {kind!r}"
             )
         job = self._create(
-            job_type,
+            job_class,
             payload,
             request_id=request_id,
             owner_id=owner_id,
@@ -132,7 +133,7 @@ class JobManager:
                 self._on_submitted(job)
             except Exception as e:
                 logger.error(f"Submit hook failed for job {job['job_id']}: {e}")
-        self._wake[job_type.queue].set()
+        self._wake[job_class.queue].set()
         return job["job_id"]
 
     def wait(
@@ -264,13 +265,13 @@ class JobManager:
     def _worker_id(name: str) -> str:
         return f"{os.getpid()}:{name}"
 
-    def _create(self, job_type: JobType, payload: Any, **fields) -> dict:
-        """Records a queued job of `job_type` and publishes its status."""
-        meta = job_type.describe(job_type.decode(payload))
+    def _create(self, job_class: Type[Job], payload: Any, **fields) -> dict:
+        """Records a queued job of `job_class` and publishes its status."""
+        meta = job_class.describe(job_class.decode(payload))
         job = self._store.create(
-            job_type.kind,
+            job_class.kind,
             payload,
-            queue=job_type.queue,
+            queue=job_class.queue,
             meta=meta,
             **fields,
         )

@@ -23,7 +23,7 @@ Wrap = Callable[[dict], ContextManager]
 class JobOutcome:
     """How a job ended.
 
-    `result` is what the job type returned; `recorded` is False when the job had
+    `result` is what the job returned; `recorded` is False when the job had
     already been ended by someone else (e.g. interrupted at shutdown).
     """
 
@@ -54,7 +54,7 @@ def publish_status(
 
 
 class JobRunner:
-    """Runs one job with its job type and records how it ended."""
+    """Runs one job and records how it ended."""
 
     def __init__(
         self,
@@ -68,7 +68,7 @@ class JobRunner:
 
         Args:
             store: Store of the jobs.
-            router: Job types by kind.
+            router: Job classes by kind.
             publish: Publisher of job events; writes to `store` if None.
             wrap: Context manager factory entered around `run`, given the job's row.
         """
@@ -84,11 +84,11 @@ class JobRunner:
         is re-raised.
         """
         job_id = job["job_id"]
-        job_type = None
+        instance = None
         result = error = None
         raised = False
         try:
-            job_type = self._router.get(job["kind"])
+            job_class = self._router.get(job["kind"])
             ctx = JobContext(
                 job=job,
                 workspace=self._store.workspace(job_id),
@@ -97,9 +97,10 @@ class JobRunner:
                 _publish=self._publish,
             )
             with job_running(ctx):
-                request = job_type.decode(self._store.load_payload(job))
+                request = job_class.decode(self._store.load_payload(job))
                 with self._wrap(job):
-                    result = job_type.run(ctx, request)
+                    instance = self._router.build(job["kind"], ctx, request)
+                    result = instance.run()
         except Exception as e:
             raised, error = True, str(e) or type(e).__name__
         except BaseException as e:
@@ -114,9 +115,9 @@ class JobRunner:
             status, result = JobStatus.FAILED, None
         else:
             try:
-                error = job_type.error_of(result)
+                error = instance.error_of(result)
                 status = JobStatus.SUCCEEDED if error is None else JobStatus.FAILED
-                stored = job_type.encode_result(result) if result is not None else None
+                stored = instance.encode_result(result) if result is not None else None
             except Exception as e:
                 status, result, error = JobStatus.FAILED, None, str(e)
 
