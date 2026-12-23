@@ -27,6 +27,12 @@ from fedbiomed.common.constants import (
     ComponentType,
     __version__,
 )
+from fedbiomed.common.db import get_sqlite_path
+from fedbiomed.common.db_migrations import (
+    get_versions,
+    needs_major_upgrade,
+    upgrade_database,
+)
 from fedbiomed.common.exceptions import FedbiomedError
 from fedbiomed.common.logger import logger
 from fedbiomed.common.utils import (
@@ -234,6 +240,27 @@ class CommonCLI:
             self._arg_parsers.update({arg_parser.__name__: p})
 
         self.initialize_certificate_parser()
+        self.initialize_database_parser()
+
+    def initialize_database_parser(self):
+        """Adds the commands on the version of the component's database."""
+        database_parser = self._subparsers.add_parser(
+            "database", help="Shows or upgrades the version of the component's database"
+        )
+        database_parser.set_defaults(
+            func=lambda args: database_parser.print_help(), opens_database=False
+        )
+        commands = database_parser.add_subparsers(title="Subcommands")
+        commands.add_parser(
+            "status",
+            help="Shows the version of the database and the upgrades it needs. Exits 1 "
+            "when the component can not start with it.",
+        ).set_defaults(func=self._database_status)
+        commands.add_parser(
+            "upgrade",
+            help="Upgrades the database to the version this software needs, major "
+            "versions included. Stop the component first.",
+        ).set_defaults(func=self._upgrade_database)
 
     def initialize_version(self):
         """Initializes argument parser for common options."""
@@ -835,6 +862,72 @@ class CommonCLI:
             f"restart them.{NC}"
         )
 
+    def _print_versions(self) -> tuple[str, str | None, dict[str, str]]:
+        """Prints the versions of the component's database.
+
+        Returns:
+            As `db_path`, the path of the SQLite file.
+            As `current`, its version, or None if it does not exist.
+            As `pending`, the description of each version to apply.
+        """
+        db_path = get_sqlite_path(self.config.getpath("default", "db"))
+        current, pending = get_versions(db_path)
+        print(f"Database:         {db_path}")
+        print(f"Current version:  {current or 'none, not created yet'}")
+        print(f"Required version: {list(pending)[-1] if pending else current}")
+        if current and pending:
+            print("\nVersions to apply:")
+            for version, description in pending.items():
+                print(f"  {version}  {description}")
+        return db_path, current, pending
+
+    def _database_status(self, args: argparse.Namespace):
+        """Shows whether the component can start with its database."""
+        _, current, pending = self._print_versions()
+        if current is None:
+            print("\nThe database is created when the component starts.")
+        elif not pending:
+            print("\nThe database is up to date.")
+        elif needs_major_upgrade(current, pending):
+            print(
+                f"\n{YLW}A major upgrade is needed before the component can start.{NC} "
+                "Read the release notes, then run `database upgrade`."
+            )
+            sys.exit(1)
+        else:
+            print("\nThe database is upgraded when the component starts.")
+
+    def _upgrade_database(self, args: argparse.Namespace):
+        """Upgrades the component's database, once the operator confirms."""
+        db_path, current, pending = self._print_versions()
+        if current is None or not pending:
+            print("\nNothing to upgrade.")
+            return
+
+        if self._is_running():
+            CommonCLI.error("The component is running. Stop it, then try again.")
+
+        print(
+            f"\n{BOLD}Every process of this component must be stopped, the GUI "
+            f"included.{NC} The database is copied before the upgrade."
+        )
+        if not args.y and input("Upgrade the database? (y/N) ").lower() != "y":
+            print("The database was not changed.")
+            sys.exit(1)
+
+        try:
+            upgrade_database(db_path, allow_major=True)
+        except FedbiomedError as exp:
+            CommonCLI.error(str(exp))
+        CommonCLI.success(f"The database is at version {list(pending)[-1]}.")
+
+    def _is_running(self) -> bool:
+        """Whether the component is known to be running."""
+        return False
+
+    def _open_component(self, args: argparse.Namespace) -> None:
+        """Prepares what the parsed command acts on, once the configuration is set."""
+
     def parse_args(self, args_=None):
         """Parse arguments after adding the arguments
 
@@ -845,6 +938,7 @@ class CommonCLI:
         if hasattr(args, "func"):
             if self._path_action is not None and getattr(self, "config", None) is None:
                 self._path_action._create_config(self._path_action.default)
+            self._open_component(args)
             specs = get_method_spec(args.func)
             if specs:
                 # If default function has 2 arguments

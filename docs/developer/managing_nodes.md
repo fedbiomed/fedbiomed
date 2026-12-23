@@ -85,7 +85,7 @@ The functions `start()` and `stop()`, update the process state in the database. 
 
 ## Database Format
 
-Process state is stored in the node's SQLite database, under the node root's `var` directory, in the table `NodeProcessState`: one row per `node_id`, holding the current state. Every write to it is recorded in the security log, with the fields it sets.
+Process state is stored in the node's SQLite database, under the node root's `var` directory, in the table `NodeProcessStates`: one row per `node_id`, holding the current state. Every write to it is recorded in the security log, with the fields it sets.
 
 Rows are represented as a `NodeProcessStateEntry` model and include:
 

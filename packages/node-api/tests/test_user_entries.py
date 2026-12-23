@@ -8,9 +8,7 @@ from sqlalchemy import select
 
 @pytest.fixture
 def database(tmp_path):
-    database = get_database(str(tmp_path / "node.sqlite"))
-    database.create_tables([UserEntry, UserRequestEntry])
-    return database
+    return get_database(str(tmp_path / "node.sqlite"))
 
 
 @pytest.fixture

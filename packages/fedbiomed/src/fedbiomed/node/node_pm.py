@@ -35,6 +35,22 @@ DEFAULT_NODE_ARGS = {
 }
 
 
+def is_node_running(root: str) -> bool:
+    """Whether a process on this machine runs the node of the component at `root`.
+
+    Does not read the database, which may not be usable yet.
+    """
+    for process in psutil.process_iter(["cmdline"]):
+        # None when the process of another user can not be read
+        arguments = process.info["cmdline"] or []
+        # As started by `NodeProcessManager.start`
+        if "fedbiomed.node.node_pm" in arguments and "--config" in arguments:
+            config_root = arguments[arguments.index("--config") + 1]
+            if os.path.realpath(config_root) == os.path.realpath(root):
+                return True
+    return False
+
+
 def _node_signal_trigger_term() -> None:
     """Triggers a TERM signal to the current process."""
     os.kill(os.getpid(), signal.SIGTERM)
@@ -174,9 +190,6 @@ def _start_node_process(config_path: str, node_args: Union[str, dict]) -> None:
 class NodeProcessManager:
     """Manages the node subprocess of a configuration, and its state in the node database."""
 
-    # Tables this manager owns; the only ones it reads or writes
-    MODELS = (NodeProcessStateEntry,)
-
     class State(enum.Enum):
         """State of the node process."""
 
@@ -186,7 +199,7 @@ class NodeProcessManager:
         UNKNOWN = "unknown"  # no state saved: the node was never started
 
     def __init__(self, config: NodeConfig) -> None:
-        """Initialize with the node's database, creating the missing `MODELS` tables.
+        """Initialize with the node's database.
 
         Args:
             config: Configuration of the node to spawn and manage.
@@ -195,7 +208,6 @@ class NodeProcessManager:
         self._node_id = config.get("default", "id")
         self._node_name = config.get("default", "name")
         self._database = get_database(config.getpath("default", "db"))
-        self._database.create_tables(self.MODELS)
 
     @staticmethod
     def _build_actor(actor: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -545,18 +557,14 @@ class NodeConnectionStateManager:
     process - typically the GUI - reads the last known state without parsing logs.
     """
 
-    # Tables this manager owns; the only ones it reads or writes
-    MODELS = (NodeConnectionStateEntry,)
-
     def __init__(self, config: NodeConfig) -> None:
-        """Initialize with the node's database, creating the missing `MODELS` tables.
+        """Initialize with the node's database.
 
         Args:
             config: Node configuration object providing the node id and database.
         """
         self._node_id = config.get("default", "id")
         self._database = get_database(config.getpath("default", "db"))
-        self._database.create_tables(self.MODELS)
 
     def set_state(
         self,

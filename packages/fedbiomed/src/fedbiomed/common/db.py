@@ -16,9 +16,9 @@ from datetime import datetime, timezone
 from enum import Enum
 from functools import cache
 from pathlib import Path
-from typing import Iterator, List, Optional, Self
+from typing import Iterator, Optional, Self
 
-from sqlalchemy import Engine, create_engine, event, inspect
+from sqlalchemy import Engine, MetaData, create_engine, event, inspect
 from sqlalchemy import Enum as SqlEnum
 from sqlalchemy.orm import (
     DeclarativeBase,
@@ -28,6 +28,7 @@ from sqlalchemy.orm import (
 )
 
 from fedbiomed.common.constants import ErrorNumbers, _BaseEnum
+from fedbiomed.common.db_migrations import upgrade_database
 from fedbiomed.common.exceptions import FedbiomedError
 from fedbiomed.common.logger import logger
 
@@ -41,12 +42,6 @@ class Database:
         self._engine = create_engine(f"sqlite:///{path}", connect_args={"timeout": 30})
         event.listen(self._engine, "connect", self._on_connect)
         event.listen(self._engine, "begin", self._on_begin)
-
-    def create_tables(self, models: List[type[DeclarativeBase]]) -> None:
-        """Creates the tables of `models` that do not exist yet."""
-        for model in models:
-            # Takes the write lock: processes starting together create it one at a time
-            model.__table__.create(self._engine, checkfirst=True)
 
     @contextmanager
     def transaction(self) -> Iterator[Session]:
@@ -88,11 +83,24 @@ def utc_iso(moment: Optional[datetime] = None) -> str:
     )
 
 
+def get_sqlite_path(db_path: str) -> str:
+    """Path of the SQLite file for the `db_path` of a component's configuration."""
+    return str(Path(db_path).with_suffix(".sqlite"))
+
+
 # One Database per process: a process only passes its component's path
 @cache
 def get_database(db_path: str) -> Database:
-    """The process's database of a component, at `db_path` with the `.sqlite` suffix."""
-    return Database(str(Path(db_path).with_suffix(".sqlite")))
+    """The process's database of a component, at `db_path` with the `.sqlite` suffix.
+
+    Creates the file, or upgrades it to the version the software needs.
+
+    Raises:
+        FedbiomedError: If the file cannot be used with this version of the software.
+    """
+    path = get_sqlite_path(db_path)
+    upgrade_database(path)
+    return Database(path)
 
 
 class DatabaseEntry(MappedAsDataclass, DeclarativeBase, kw_only=True):
@@ -102,6 +110,17 @@ class DatabaseEntry(MappedAsDataclass, DeclarativeBase, kw_only=True):
     """
 
     # A JSON value changed in place (`tags.append`) is not saved: assign a new value
+
+    # Rebuilding a table to migrate it loses its unnamed constraints. A
+    # `CheckConstraint` written as text needs its name: `ck_<table>_<subject>`
+    metadata = MetaData(
+        naming_convention={
+            "ix": "ix_%(column_0_label)s",
+            "uq": "uq_%(table_name)s_%(column_0_name)s",
+            "ck": "ck_%(table_name)s_%(column_0_name)s",
+            "fk": "fk_%(table_name)s_%(column_0_name)s",
+        }
+    )
 
     class SecurityLog(Enum):
         """What a model's table writes to the security log."""
@@ -125,7 +144,7 @@ class DatabaseEntry(MappedAsDataclass, DeclarativeBase, kw_only=True):
             return cls(**{k: v for k, v in data.items() if v is not None})
         except TypeError as e:
             raise FedbiomedError(
-                f"{ErrorNumbers.FB634.value}: Invalid data input for "
+                f"{ErrorNumbers.FB634.value}: Invalid data input for table "
                 f"{cls.__tablename__}: {e}"
             ) from e
 
@@ -249,7 +268,7 @@ class DatabaseEntry(MappedAsDataclass, DeclarativeBase, kw_only=True):
         logger.debug(f"Database error: {reason}; statement: {context.statement}")
         compiled = getattr(context.execution_context, "compiled", None)
         table = getattr(getattr(compiled, "statement", None), "table", None)
-        where = f"{table.name}: " if table is not None else ""
+        where = f"table {table.name}: " if table is not None else ""
         raise FedbiomedError(f"{ErrorNumbers.FB634.value}: {where}{reason}") from reason
 
 

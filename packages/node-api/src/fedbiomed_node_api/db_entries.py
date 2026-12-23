@@ -28,7 +28,7 @@ class UserEntry(DatabaseEntry):
     ROLE_CHECK = f"user_role IN ({', '.join(str(role.value) for role in Role)})"
 
     __tablename__ = "Users"
-    __table_args__ = (CheckConstraint(ROLE_CHECK),)
+    __table_args__ = (CheckConstraint(ROLE_CHECK, name="ck_Users_user_role"),)
     # Reads are done for each request of an admin
     __security_log__ = DatabaseEntry.SecurityLog.WRITES
     __sensitive_fields__ = ("password_hash",)
@@ -55,8 +55,10 @@ class UserRequestEntry(DatabaseEntry):
         NEW = "NEW"
         REJECTED = "REJECTED"
 
-    __tablename__ = "Requests"
-    __table_args__ = (CheckConstraint(UserEntry.ROLE_CHECK),)
+    __tablename__ = "UserRequests"
+    __table_args__ = (
+        CheckConstraint(UserEntry.ROLE_CHECK, name="ck_UserRequests_user_role"),
+    )
     __sensitive_fields__ = ("password_hash",)
 
     request_id: Mapped[str] = mapped_column(

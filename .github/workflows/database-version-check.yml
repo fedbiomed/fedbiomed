@@ -1,0 +1,76 @@
+---
+name: Database Version Check
+description: |
+  Checks the database revisions of a pull request against its target branch,
+  following docs/developer/database-migrations.md. The unit tests check the rest:
+  numbering, single history, and that the latest revision matches the models.
+
+on:
+  pull_request:
+    branches:
+      - develop
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  database-version:
+    name: Check database revisions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The merge commit of the pull request, and its first parent: the target
+          fetch-depth: 2
+
+      - name: Check database revisions
+        shell: bash
+        env:
+          REVISIONS: packages/fedbiomed/src/fedbiomed/common/migrations/versions
+          TARGET: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+
+          # `changes <filter>`: revision files of the pull request, a rename being
+          # a deletion and an addition
+          changes() {
+            git diff --no-renames --name-only --diff-filter="$1" HEAD^1 HEAD -- "$REVISIONS/*.py"
+          }
+
+          # Databases may already be at these versions
+          merged=$(changes a)
+          if [[ -n "$merged" ]]; then
+            echo "::error::Revisions already in $TARGET can not be changed or removed, add a new one instead:" $merged
+            exit 1
+          fi
+
+          # Only a pull request to master is a release
+          if [[ "$TARGET" != master ]]; then
+            exit 0
+          fi
+
+          release=$(sed -nE 's/^__version__ = "v?([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' packages/fedbiomed/src/fedbiomed/__init__.py)
+          if [[ -z "$release" ]]; then
+            echo "::error::Cannot determine the version of the release"
+            exit 1
+          fi
+          IFS=. read -r _ minor patch <<< "$release"
+
+          for file in $(changes A); do
+            version=$(sed -nE 's/^revision = "([0-9]+\.[0-9]+)".*/\1/p' "$file")
+            if [[ -z "$version" ]]; then
+              echo "::error file=$file::Cannot determine the database version"
+              exit 1
+            fi
+            if [[ "$patch" != 0 ]]; then
+              echo "::error file=$file::Hotfix $release can not contain a database version ($version)"
+              exit 1
+            fi
+            # 1.0 creates the first database: there is nothing to upgrade
+            if [[ "$version" == *.0 && "$version" != 1.0 && "$minor" != 0 ]]; then
+              echo "::error file=$file::Major database version $version needs a major release, not $release"
+              exit 1
+            fi
+            echo "Database version $version is allowed in release $release"
+          done

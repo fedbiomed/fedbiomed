@@ -6,6 +6,8 @@ The [semantics of the versions](https://semver.org/) are as follows:
 - different **major** version: incompatibility that results in halting the execution immediately
 - different **minor** or **micro** version: backward compatibility, provide a warning message if versions are different
 
+The database of a component follows its own rules: see [Component database](#component-database).
+
 This page tracks the version changes for each component, to provide further information when incompatibilities are
 detected.
 
@@ -29,6 +31,64 @@ is equivalent to a major change.
 !!! warning "Messaging protocol incompatible versions"
     In case of version mismatch, the only solution is to upgrade the software to have the same version on researcher
     and all nodes.
+
+## Component database
+
+Each node and researcher keeps its data in one SQLite file, which records its own version.
+
+**Stop the component before installing another Fed-BioMed release.** For a node, stop its GUI too. Otherwise the
+database may be upgraded while they still run the previous release. After the installation:
+
+- database older by a **minor** version: it is upgraded automatically when the component starts
+- database older by a **major** version: the component does not start until you upgrade the database
+- database newer than the installed release: the component does not start. Install the release that last used it, or
+  [go back](#going-back-to-the-previous-version)
+
+Major versions only come with major Fed-BioMed releases. The release notes describe what changes.
+
+### Upgrading to a major version
+
+1. Read the release notes, then stop the component. For a node, stop its GUI too.
+2. Check which versions will be applied:
+
+    ```bash
+    fedbiomed node -p <node-directory> database status
+    ```
+
+3. Upgrade, then start the component again. The command asks for confirmation, and refuses while the node runs:
+
+    ```bash
+    fedbiomed node -p <node-directory> database upgrade
+    ```
+
+For a researcher, use `fedbiomed researcher -p <researcher-directory>`.
+
+A Docker container keeps running although its node does not start. Upgrade from inside, then restart it:
+
+```bash
+docker exec -it -u fedbiomed <my-node-name> fedbiomed node -p /fbm-node database upgrade
+docker restart <my-node-name>
+```
+
+If an upgrade fails, the database is left unchanged and the error gives the reason.
+
+### Going back to the previous version
+
+Before an upgrade, the database is copied next to the original, as `<database>.sqlite.v<version>.bak`. Only the copy of
+the latest upgrade is kept.
+
+1. Stop the component. For a node, stop its GUI too.
+2. Replace the `.sqlite` file with the copy.
+3. Install the previous Fed-BioMed release.
+
+Everything saved since the upgrade is lost.
+
+!!! warning "Protect the copy"
+    It holds the same secrets as the database, such as keys and password hashes.
+
+### Database 1.0
+
+First version of the SQLite database.
 
 ## Upgrading an existing deployment
 

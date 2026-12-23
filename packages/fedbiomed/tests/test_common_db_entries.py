@@ -8,9 +8,7 @@ from sqlalchemy import delete, select
 
 @pytest.fixture
 def database(tmp_path):
-    database = get_database(str(tmp_path / "component.sqlite"))
-    database.create_tables([CertificateEntry, SecaggEntry])
-    return database
+    return get_database(str(tmp_path / "component.sqlite"))
 
 
 def _certificate(**overrides):

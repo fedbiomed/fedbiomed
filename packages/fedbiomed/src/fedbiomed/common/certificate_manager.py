@@ -532,11 +532,8 @@ class CertificateManager:
     Each public method runs in one transaction of the component's database.
     """
 
-    # Tables this manager owns; the only ones it reads or writes
-    MODELS = (CertificateEntry,)
-
     def __init__(self, db_path: str, component_type: str):
-        """Opens a component's database, creating the missing `MODELS` tables.
+        """Opens a component's database.
 
         Args:
             db_path: Path of the component's database file, as in its config.
@@ -549,7 +546,6 @@ class CertificateManager:
         """
         self._component_type: str = _validated_component_type(component_type)
         self._database = get_database(db_path)
-        self._database.create_tables(self.MODELS)
 
     def get(self, component_id: str) -> Optional[dict]:
         """Returns the certificate registered for `component_id`, or None."""

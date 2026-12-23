@@ -1,5 +1,9 @@
 # Fed-BioMed changelog
 
+## Next release
+
+- Add versions to the node and researcher databases, starting at 1.0. Minor upgrades are automatic; major ones only come with major releases and need the new `database upgrade` command. `database status` shows what is needed. See [Component database](./docs/user-guide/deployment/versions.md#component-database).
+
 ## 2026-11-26 version 6.5.1
 
 - Security fix (GHSA-86g6-36qm-vx82): the Node GUI in the `fedbiomed/node` Docker image no longer listens on all network interfaces. It listens on the container's own Docker-network address by default, so it stays reachable through published ports but not through other interfaces such as a VPN interface. The address can be changed with the `FBM_GUI_HOST` environment variable. See [Node GUI](./docs/user-guide/deployment/docker.md#node-gui).

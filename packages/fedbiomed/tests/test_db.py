@@ -2,6 +2,7 @@ import inspect as pyinspect
 import sqlite3
 import threading
 import time
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -21,12 +22,6 @@ class Item(DatabaseEntry):
     tags: Mapped[list[str]] = mapped_column(JSON)
     data: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
     note: Mapped[str | None] = mapped_column(default=None)
-
-
-class Other(DatabaseEntry):
-    __tablename__ = "TestOthers"
-
-    other_id: Mapped[str] = mapped_column(primary_key=True)
 
 
 class Secret(DatabaseEntry):
@@ -71,7 +66,8 @@ def db_path(tmp_path):
 @pytest.fixture
 def database(db_path):
     database = get_database(db_path)
-    database.create_tables([Item, Secret, WriteItem, QuietItem])
+    for model in (Item, Secret, WriteItem, QuietItem):
+        model.__table__.create(database._engine)
     return database
 
 
@@ -159,7 +155,7 @@ def test_database_error_keeps_reason_and_logs_statement_without_parameters(
             session.add(Item.from_dict(_item(name="other-hidden-value")))
 
     message = str(error.value)
-    assert message.startswith("FB634: Database error: TestItems: ")
+    assert message.startswith("FB634: Database error: table TestItems: ")
     assert "UNIQUE constraint failed: TestItems.item_id" in message
     assert "INSERT" not in message
     (logged,) = debug
@@ -311,7 +307,7 @@ def test_security_log_selects_what_is_logged(database, events, model, logged):
 
 
 def test_rows_of_other_models_are_not_logged(database, events):
-    database.create_tables([OtherBaseItem])
+    OtherBaseItem.__table__.create(database._engine)
     with database.transaction() as session:
         session.add(OtherBaseItem(item_id="i1"))
         session.flush()
@@ -349,14 +345,28 @@ def test_get_database_returns_one_instance_per_file(tmp_path):
 
 
 def test_get_database_uses_sqlite_file_next_to_db_path(tmp_path):
-    get_database(str(tmp_path / "db_node.json")).create_tables([Item])
+    get_database(str(tmp_path / "db_node.json"))
     assert (tmp_path / "db_node.sqlite").exists()
 
 
-def test_create_tables_creates_only_the_given_tables(database):
-    tables = inspect(database._engine).get_table_names()
-    assert "TestItems" in tables
-    assert "TestOthers" not in tables
+def test_get_database_creates_the_tables(tmp_path):
+    database = get_database(str(tmp_path / "a.sqlite"))
+    assert {"Certificates", "Datasets", "Users", "alembic_version"} <= set(
+        inspect(database._engine).get_table_names()
+    )
+
+
+def test_get_database_refuses_an_unusable_file_until_it_is_replaced(tmp_path):
+    path = tmp_path / "a.sqlite"
+    with closing(sqlite3.connect(path)) as connection:
+        connection.execute("CREATE TABLE Unknown (id INTEGER)")
+
+    for _ in range(2):
+        with pytest.raises(FedbiomedError, match="FB634.*records no version"):
+            get_database(str(path))
+
+    path.unlink()
+    get_database(str(path))
 
 
 def test_transaction_starts_with_write_lock(database):
