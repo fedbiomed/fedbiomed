@@ -133,7 +133,7 @@ class JobStore:
         """Records a new job, with its workspace and payload file.
 
         Args:
-            kind: Route key of the job type that runs it.
+            kind: Route key of the job class that runs it.
             payload: Request the job runs, saved to `request.mpk` if not None.
             status: `QUEUED`, or `RUNNING` for a job run at once by its caller.
             queue: Lane whose workers run it.
