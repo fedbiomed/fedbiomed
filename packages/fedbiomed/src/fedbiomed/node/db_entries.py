@@ -68,7 +68,10 @@ class DynamicDatasetEntry(DatabaseEntry):
 
     __tablename__ = "DynamicDatasets"
     __table_args__ = (
-        CheckConstraint("(parent_dataset_id IS NULL) <> (parent_dynamic_id IS NULL)"),
+        CheckConstraint(
+            "(parent_dataset_id IS NULL) <> (parent_dynamic_id IS NULL)",
+            name="ck_DynamicDatasets_one_parent",
+        ),
     )
 
     dataset_id: Mapped[str] = mapped_column(
@@ -138,7 +141,7 @@ class DlbEntry(DatabaseEntry):
 class ChannelEntry(DatabaseEntry):
     """Key of the local end of a channel to another node."""
 
-    __tablename__ = "ChannelManager"
+    __tablename__ = "Channels"
     __sensitive_fields__ = ("local_key",)
 
     distant_node_id: Mapped[str] = mapped_column(primary_key=True)
@@ -184,7 +187,7 @@ class TrainingPlanEntry(DatabaseEntry):
 class NodeStateEntry(DatabaseEntry):
     """State a node keeps from one round, or processing step, to the next of an experiment."""
 
-    __tablename__ = "Node_states"
+    __tablename__ = "NodeStates"
 
     state_id: Mapped[str] = mapped_column(primary_key=True)
     experiment_id: Mapped[str]
@@ -196,7 +199,7 @@ class NodeStateEntry(DatabaseEntry):
 class NodeProcessStateEntry(DatabaseEntry):
     """State of the node process, as last set by the CLI or the GUI that manages it."""
 
-    __tablename__ = "NodeProcessState"
+    __tablename__ = "NodeProcessStates"
     # Reads are polled by the GUI; writes record who started or stopped the node
     __security_log__ = DatabaseEntry.SecurityLog.WRITES
 
@@ -224,7 +227,7 @@ class NodeConnectionStateEntry(DatabaseEntry):
     `certificate` carries the peer certificate's audit fields, never key material.
     """
 
-    __tablename__ = "NodeConnectionState"
+    __tablename__ = "NodeConnectionStates"
     # Reads are polled by the GUI and on each retry to reach the researcher
     __security_log__ = DatabaseEntry.SecurityLog.WRITES
 
