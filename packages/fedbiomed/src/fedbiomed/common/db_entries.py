@@ -32,10 +32,11 @@ class CertificateEntry(DatabaseEntry):
 class SecaggEntry(DatabaseEntry):
     """Secure aggregation element of an experiment, set up with the other parties."""
 
-    __tablename__ = "SecaggManager"
+    __tablename__ = "SecaggElements"
     __table_args__ = (
         CheckConstraint(
-            f"secagg_elem IN ({', '.join(str(e.value) for e in SecaggElementTypes)})"
+            f"secagg_elem IN ({', '.join(str(e.value) for e in SecaggElementTypes)})",
+            name="ck_SecaggElements_secagg_elem",
         ),
     )
     __sensitive_fields__ = ("context",)
