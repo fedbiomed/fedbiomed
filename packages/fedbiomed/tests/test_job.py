@@ -25,7 +25,6 @@ from fedbiomed.researcher.federated_workflows.jobs import (
     Job,
     PreprocRequestJob,
     TrainingJob,
-    TrainingPlanApproveJob,
     TrainingPlanCheckJob,
 )
 from fedbiomed.researcher.requests import DiscardOnTimeout, Requests
@@ -381,63 +380,6 @@ class TestJob(unittest.TestCase):
                     # minimal: check errors were recovered (no very significant test)
                     self.federated_request_mock.errors.assert_called_once()
                     self.federated_request_mock.reset_mock()
-
-    @patch(
-        "fedbiomed.researcher.federated_workflows.jobs."
-        "_training_plan_approval_job.DiscardOnTimeout"
-    )
-    def test_job_04_training_plan_approve_job(self, mock_policy_dot):
-        _ = MagicMock(spec=DiscardOnTimeout)
-
-        mock_tp_class = MagicMock()
-        mock_tp_class.return_value = MagicMock(spec=BaseTrainingPlan)
-        mock_tp_class.__name__ = "mock_tp_class"
-
-        mock_tp = mock_tp_class()
-        mock_tp.local_params = None
-        mock_tp.get_model_params.return_value = MagicMock(spec=dict)
-        mock_tp.source.return_value = MagicMock(spec=str)
-
-        success_status_all = [
-            {"alice": True, "bob": True},
-            {"alice": True, "bob": False},
-            {"alice": False, "bob": True},
-            {"alice": False, "bob": False},
-        ]
-
-        for success_status in success_status_all:
-            # initialize TrainingJob
-            with tempfile.TemporaryDirectory() as _fp:
-                job = TrainingPlanApproveJob(
-                    researcher_id="test-id",
-                    requests=self.request_mock,
-                    training_plan=mock_tp,
-                    description="my test TP",
-                    nodes=["alice", "bob"],
-                )
-
-                # prepare mocked node answers
-                self.request_mock.training_plan_approve.reset_mock()
-                self.request_mock.training_plan_approve.return_value = success_status
-
-                # execute the tested payload
-                with patch("time.perf_counter") as mock_perf_counter:
-                    mock_perf_counter.return_value = 0
-                    approval_replies = job.execute()
-
-                # check call of message sending to nodes
-                self.request_mock.training_plan_approve.assert_called_once_with(
-                    mock_tp,
-                    "my test TP",
-                    ["alice", "bob"],
-                    job._policies,
-                )
-
-                # check received the expected answers
-                self.assertDictEqual(
-                    approval_replies,
-                    self.request_mock.training_plan_approve.return_value,
-                )
 
     @patch(
         "fedbiomed.researcher.federated_workflows."

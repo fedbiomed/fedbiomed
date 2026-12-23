@@ -1,7 +1,7 @@
 # This file is originally part of Fed-BioMed
 # SPDX-License-Identifier: Apache-2.0
 
-"""Manage the training part of the experiment."""
+"""Base class for federated jobs."""
 
 import time
 from abc import ABC, abstractmethod
@@ -40,17 +40,15 @@ class Job(ABC):
         Args:
             researcher_id: Unique ID of the researcher
             requests: Object for handling communications
-            nodes: A dict of node_id containing the nodes used for training
-            keep_files_dir: Directory for storing files created by the job that we want to keep beyond the execution
-                of the job.
-
+            nodes: Node IDs to contact. For jobs supporting broadcast, None
+                selects all known nodes and an empty list selects none.
         """
 
         self._researcher_id = researcher_id
         self._reqs = requests
-        self._nodes: List[str] = (
-            nodes or []
-        )  # List of node ids participating in this task
+        # Keep the optional filter for Requests.send and a list for per-node jobs.
+        self._node_filter = nodes
+        self._nodes: List[str] = nodes or []
         self._policies: List[RequestPolicy] = []
 
     @property

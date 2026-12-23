@@ -51,6 +51,10 @@ def registered(nodes, dataset):
     run_node_cli(nodes.node_1, "dataset", "delete", "--all")
 
 
+def test_ping_finds_nodes_without_datasets(nodes):
+    assert sorted(researcher_requests(nodes.ids).ping_nodes()) == sorted(nodes.ids)
+
+
 def test_registered_dataset_is_found_and_read_by_the_researcher(nodes, registered):
     assert registered["name"] in run_node_cli(nodes.node_1, "dataset", "list").stdout
 
