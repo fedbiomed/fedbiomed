@@ -4,7 +4,6 @@ import time
 from contextlib import contextmanager
 
 import pytest
-
 from fedbiomed.common.exceptions import (
     FedbiomedJobCancelledError,
     FedbiomedTaskQueueError,
@@ -12,13 +11,13 @@ from fedbiomed.common.exceptions import (
 from fedbiomed.common.jobs import (
     CancelToken,
     EventBus,
+    Job,
     JobManager,
     JobRouter,
     JobRunner,
     JobStatus,
     JobStore,
     JobTopic,
-    JobType,
     current_job,
     raise_if_cancelled,
 )
@@ -35,17 +34,18 @@ def _wait_for(predicate, timeout=TIMEOUT):
     raise AssertionError("condition not met in time")
 
 
-# Job types
+# Jobs
 
 
-class Echo(JobType):
+class Echo(Job):
     kind = "echo"
 
-    def describe(self, request):
+    @classmethod
+    def describe(cls, request):
         return {"keys": sorted(request)}
 
-    def run(self, ctx, request):
-        return {"echo": request, "current": current_job() is ctx}
+    def run(self):
+        return {"echo": self._request, "current": current_job() is self._ctx}
 
 
 class LongEcho(Echo):
@@ -53,94 +53,139 @@ class LongEcho(Echo):
     queue = "long"
 
 
-class Ping(JobType):
+class Ping(Job):
     kind = "ping"
     queue = "immediate"
 
-    def run(self, ctx, request):
+    def run(self):
         return "pong"
 
 
-class Fail(JobType):
+class Fail(Job):
     kind = "fail"
 
-    def run(self, ctx, request):
+    def run(self):
         raise ValueError("boom")
 
 
-class ErrorResult(JobType):
+class ErrorResult(Job):
     kind = "error_result"
 
-    def run(self, ctx, request):
+    def run(self):
         return {"ok": False}
 
     def error_of(self, result):
         return None if result["ok"] else "not ok"
 
 
-class SwallowCancel(JobType):
+class SwallowCancel(Job):
     kind = "swallow"
 
-    def run(self, ctx, request):
+    def run(self):
         try:
             raise_if_cancelled()
         except FedbiomedJobCancelledError:
             return "swallowed"
 
 
-class Interrupt(JobType):
+class Interrupt(Job):
     kind = "interrupt"
 
-    def run(self, ctx, request):
+    def run(self):
         raise KeyboardInterrupt
 
 
-class Exit(JobType):
+class Exit(Job):
     kind = "exit"
 
-    def run(self, ctx, request):
+    def run(self):
         raise SystemExit
 
 
-class Progress(JobType):
+class Progress(Job):
     kind = "progress"
 
-    def run(self, ctx, request):
-        ctx.report_progress(step=1)
-        ctx.publish("job.custom", {"a": 1})
-        with open(os.path.join(ctx.workdir, "scratch"), "w") as f:
+    def run(self):
+        self._ctx.report_progress(step=1)
+        self._ctx.publish("job.custom", {"a": 1})
+        with open(os.path.join(self._ctx.workdir, "scratch"), "w") as f:
             f.write("x")
-        return ctx.workdir
+        return self._ctx.workdir
 
 
-class JobLog(JobType):
+class JobLog(Job):
     kind = "job_log"
 
-    def run(self, ctx, request):
-        ctx.publish(JobTopic.LOG_SCALAR, {"loss": 0.5})
+    def run(self):
+        self._ctx.publish(JobTopic.LOG_SCALAR, {"loss": 0.5})
         return "done"
 
 
-class Blocking(JobType):
-    """Runs until released, with a checkpoint at each step."""
-
-    kind = "blocking"
-    queue = "long"
+class Control:
+    """Lets a test drive a `Blocking` job, given to it as deps."""
 
     def __init__(self):
         self.started = threading.Event()
         self.release = threading.Event()
         self.ended = threading.Event()
 
-    def run(self, ctx, request):
-        self.started.set()
+
+class Blocking(Job):
+    """Runs until released, with a checkpoint at each step."""
+
+    kind = "blocking"
+    queue = "long"
+
+    def run(self):
+        control = self._deps
+        control.started.set()
         try:
-            while not self.release.is_set():
+            while not control.release.is_set():
                 raise_if_cancelled()
                 time.sleep(0.01)
             return "released"
         finally:
-            self.ended.set()
+            control.ended.set()
+
+
+class Counter(Job):
+    """Counts its runs on `self`: a shared object would count across jobs."""
+
+    kind = "counter"
+
+    def run(self):
+        self.runs = getattr(self, "runs", 0) + 1
+        return self.runs
+
+
+class Explicit(Job):
+    """Built by its own `create` from only what it needs."""
+
+    kind = "explicit"
+
+    def __init__(self, job_id, request, prefix):
+        self._job_id = job_id
+        self._request = request
+        self._prefix = prefix
+
+    @classmethod
+    def create(cls, ctx, request, deps):
+        deps["seen"].append("create")
+        return cls(ctx.job["job_id"], request, deps["prefix"])
+
+    def run(self):
+        return [self._job_id, self._prefix + self._request]
+
+
+class BadCreate(Job):
+    kind = "bad_create"
+
+    @classmethod
+    def create(cls, ctx, request, deps):
+        raise ValueError("cannot build")
+
+    def run(self):
+        return "never"
 
 
 # Fixtures
@@ -153,28 +198,30 @@ def store(node_db_path, tmp_path):
 
 @pytest.fixture
 def blocking():
-    job_type = Blocking()
-    yield job_type
-    job_type.release.set()
+    control = Control()
+    yield control
+    control.release.set()
 
 
 @pytest.fixture
 def router(blocking):
     router = JobRouter()
-    for job_type in (
-        Echo(),
-        LongEcho(),
-        Ping(),
-        Fail(),
-        ErrorResult(),
-        SwallowCancel(),
-        Interrupt(),
-        Exit(),
-        Progress(),
-        JobLog(),
-        blocking,
+    for job_class in (
+        Echo,
+        LongEcho,
+        Ping,
+        Fail,
+        ErrorResult,
+        SwallowCancel,
+        Interrupt,
+        Exit,
+        Progress,
+        JobLog,
+        Counter,
+        BadCreate,
     ):
-        router.add(job_type)
+        router.add(job_class)
+    router.add(Blocking, blocking)
     return router
 
 
@@ -242,22 +289,36 @@ def _running(store, kind="echo", payload=None):
 
 def test_router_add_get_has():
     router = JobRouter()
-    echo = Echo()
-    router.add(echo)
+    router.add(Echo)
 
     assert router.has("echo")
     assert not router.has("nope")
-    assert router.get("echo") is echo
+    assert router.get("echo") is Echo
 
 
 def test_router_refuses_duplicate_and_unknown_kinds():
     router = JobRouter()
-    router.add(Echo())
+    router.add(Echo)
 
     with pytest.raises(FedbiomedTaskQueueError, match="FB603"):
-        router.add(Echo())
+        router.add(Echo)
     with pytest.raises(FedbiomedTaskQueueError, match="FB603"):
         router.get("nope")
+    with pytest.raises(FedbiomedTaskQueueError, match="FB603"):
+        router.build("nope", None, {})
+
+
+def test_router_builds_a_new_job_with_its_deps():
+    router = JobRouter()
+    deps = object()
+    router.add(Echo, deps)
+
+    first = router.build("echo", "ctx", {"x": 1})
+    second = router.build("echo", "ctx", {"x": 1})
+
+    assert isinstance(first, Echo)
+    assert first is not second
+    assert (first._ctx, first._request, first._deps) == ("ctx", {"x": 1}, deps)
 
 
 # Context
@@ -313,6 +374,46 @@ def test_runner_sets_current_job(store, router):
     outcome = JobRunner(store, router).execute(job, CancelToken(job["job_id"]))
 
     assert outcome.result == {"echo": {"x": 1}, "current": True}
+
+
+def test_runner_builds_one_job_per_execution(store, router):
+    runner = JobRunner(store, router)
+    outcomes = [
+        runner.execute(job, CancelToken(job["job_id"]))
+        for job in (_running(store, "counter"), _running(store, "counter"))
+    ]
+
+    assert [o.result for o in outcomes] == [1, 1]
+
+
+def test_runner_builds_the_job_by_its_create_inside_wrap(store):
+    seen = []
+
+    @contextmanager
+    def wrap(job):
+        seen.append("enter")
+        yield
+        seen.append("exit")
+
+    router = JobRouter()
+    router.add(Explicit, {"seen": seen, "prefix": "p-"})
+    job = _running(store, "explicit", "x")
+
+    outcome = JobRunner(store, router, wrap=wrap).execute(
+        job, CancelToken(job["job_id"])
+    )
+
+    assert outcome.result == [job["job_id"], "p-x"]
+    assert seen == ["enter", "create", "exit"]
+
+
+def test_runner_create_failure_fails(store, router):
+    job = _running(store, "bad_create")
+
+    outcome = JobRunner(store, router).execute(job, CancelToken(job["job_id"]))
+
+    assert outcome.status == JobStatus.FAILED
+    assert outcome.error == "cannot build"
 
 
 def test_runner_exception_fails(store, router):
