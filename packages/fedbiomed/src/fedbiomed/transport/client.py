@@ -1305,7 +1305,10 @@ class TaskListener(Listener):
             # federation with nothing to send would otherwise report no connection
             # until the poll times out an hour later.
             await iterator.initial_metadata()
-            self._announce_communication_established()
+            # A call that never reached the researcher answers empty headers too,
+            # its error surfacing only once iterated: nothing to announce.
+            if not (iterator.done() and await iterator.code() != grpc.StatusCode.OK):
+                self._announce_communication_established()
 
         # Prepare reply
         reply = bytes()
