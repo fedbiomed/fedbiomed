@@ -891,6 +891,31 @@ async def test_task_listener_announces_an_unverified_connection_on_the_headers(
 @pytest.mark.asyncio
 @patch("fedbiomed.transport.client.logger.security_event")
 @patch("fedbiomed.transport.client.logger._logger.info")
+@patch("fedbiomed.transport.client.asyncio.sleep")
+async def test_task_listener_does_not_announce_a_call_that_never_connected(
+    sleep, log_info, security_event, listener_env
+):
+    """Without mutual authentication a researcher that is down answers empty
+    headers too: that is not a connection."""
+    listener_env.channels.mtls = False
+    error = _rpc_error(grpc.StatusCode.UNAVAILABLE, "failed to connect")
+
+    await listener_env.drain([_FailedCall(error), _FailedCall(error)])
+
+    assert not any(
+        "Communication established" in c.args[0] for c in log_info.call_args_list
+    )
+    operations = [c.kwargs.get("operation") for c in security_event.call_args_list]
+    assert "researcher_channel_established" not in operations
+
+    reports = listener_env.channels.report_state.call_args_list
+    assert not [c for c in reports if c.args == (ClientStatus.CONNECTED,)]
+    assert listener_env.channels.report_researcher_unavailable.call_count == 2
+
+
+@pytest.mark.asyncio
+@patch("fedbiomed.transport.client.logger.security_event")
+@patch("fedbiomed.transport.client.logger._logger.info")
 async def test_task_listener_announces_an_mtls_connection_on_the_headers(
     log_info, security_event, listener_env
 ):
