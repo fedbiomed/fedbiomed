@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, AsyncIterator
 from fastapi import FastAPI, Request, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
+
 from fedbiomed.common.constants import __version__
 from fedbiomed.common.exceptions import (
     FedbiomedCommunicationError,

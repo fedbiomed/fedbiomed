@@ -4,6 +4,7 @@
 """Liveness route of the researcher user API"""
 
 from fastapi import APIRouter
+
 from fedbiomed.common.constants import __version__
 
 from .._deps import ServerDep

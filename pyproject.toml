@@ -7,7 +7,6 @@ dependencies = []
 [dependency-groups]
 local = [
     "fedbiomed[node,researcher]",
-    "fedbiomed-federation-server",
     "fedbiomed-node-api",
     "fedbiomed-gui",
 ]
@@ -21,7 +20,6 @@ docs = [
     "mike",
 ]
 test = [
-    "httpx",
     "pytest",
     "pytest-cov",
     "pytest-mock",
@@ -37,7 +35,6 @@ distribution = false
 [tool.pdm.workspace]
 members = [
     "packages/fedbiomed",
-    "packages/federation-server",
     "packages/node-api",
     "packages/node-ui",
 ]

@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
+
 from fedbiomed.common.config import Config
 from fedbiomed.common.exceptions import (
     FedbiomedCommunicationError,
@@ -11,7 +12,7 @@ from fedbiomed.common.exceptions import (
 )
 from fedbiomed.common.utils import create_fedbiomed_setup_folders
 from fedbiomed.researcher.config import ResearcherConfig
-from fedbiomed_federation_server import (
+from fedbiomed.researcher.server import (
     ResearcherServer,
     create_app,
     ensure_token,
@@ -106,7 +107,7 @@ def test_api_token_03_unwritable_location_is_reported(researcher_config, tmp_pat
     unreachable = str(tmp_path / "no-such-directory" / "api_token")
 
     with patch(
-        "fedbiomed_federation_server._auth.token_path", return_value=unreachable
+        "fedbiomed.researcher.server._auth.token_path", return_value=unreachable
     ):
         with pytest.raises(FedbiomedResearcherServerError, match="FB634"):
             ensure_token(researcher_config)
@@ -139,7 +140,7 @@ def test_server_04_transport_starts_once(researcher_config):
     server = ResearcherServer(config=researcher_config)
 
     with patch(
-        "fedbiomed_federation_server._server.Requests", autospec=True
+        "fedbiomed.researcher.server._server.Requests", autospec=True
     ) as requests_cls:
         requests_cls.return_value.is_ready.return_value = True
 
