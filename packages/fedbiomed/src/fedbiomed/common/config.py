@@ -21,6 +21,7 @@ from fedbiomed.common.exceptions import FedbiomedConfigurationError
 from fedbiomed.common.logger import SYSLOG_FACILITY_MAP, logger
 from fedbiomed.common.utils import (
     create_fedbiomed_setup_folders,
+    migrate_tinydb,
     raise_for_version_compatibility,
     read_file,
 )
@@ -312,6 +313,10 @@ class Config(metaclass=ABCMeta):
                 fedbiomed_version=__version__,
             )
         else:
+            # TODO: remove the TinyDB migration before v7.0
+            # Here, as every way to start a component loads its configuration
+            # before opening its database. Before reading, as it corrects the file
+            migrate_tinydb(self.config_path)
             self.read()
             # Provide migration
             self.migrate()

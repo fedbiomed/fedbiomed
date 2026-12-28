@@ -111,7 +111,11 @@ class ComponentDirectoryAction(ABC, argparse.Action):
             else:
                 print(f"{GRN}Creating component directory:{NC}{cdir}")
 
-        self.set_component(component_dir)
+        try:
+            self.set_component(component_dir)
+        except FedbiomedError as e:
+            # For the user to act on: the traceback would hide what to do
+            CommonCLI.error(str(e))
 
         # this may be changed on command line or in the config_node.ini
 
