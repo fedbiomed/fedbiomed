@@ -162,10 +162,9 @@ class ResearcherServerControl(CLIArgumentParser):
         else:
             logger.setLevel("INFO")
 
-        # Imported here, not at module level: importing the researcher configuration
-        # reads or creates the component on disk, and the directory to use is only
-        # known once `--path` has been processed.
-        from fedbiomed.researcher.server import ResearcherServer
+        # Lazy import
+        # Note: For now, importing the researcher configuration still creates the component on disk
+        from fedbiomed_federation_server import ResearcherServer
 
         config = importlib.import_module("fedbiomed.researcher.config").config
 
