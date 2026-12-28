@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import configparser
+import importlib.util
 import os
 import uuid
 from abc import ABCMeta, abstractmethod
@@ -20,8 +21,9 @@ from fedbiomed.common.constants import (
 from fedbiomed.common.exceptions import FedbiomedConfigurationError
 from fedbiomed.common.logger import SYSLOG_FACILITY_MAP, logger
 from fedbiomed.common.utils import (
+    ROOT_DIR,
+    SHARE_DIR,
     create_fedbiomed_setup_folders,
-    migrate_tinydb,
     raise_for_version_compatibility,
     read_file,
 )
@@ -316,7 +318,7 @@ class Config(metaclass=ABCMeta):
             # TODO: remove the TinyDB migration before v7.0
             # Here, as every way to start a component loads its configuration
             # before opening its database. Before reading, as it corrects the file
-            migrate_tinydb(self.config_path)
+            self._migrate_tinydb()
             self.read()
             # Provide migration
             self.migrate()
@@ -332,6 +334,19 @@ class Config(metaclass=ABCMeta):
             )
 
         self._update_vars()
+
+    # TODO: remove the TinyDB migration before v7.0
+    def _migrate_tinydb(self) -> None:
+        """Runs the migration of the older databases, kept out of the package's code."""
+        # A checkout uses its own file, not the copy made when it was installed
+        root = ROOT_DIR if os.path.isdir(os.path.join(ROOT_DIR, "envs")) else SHARE_DIR
+        script = os.path.join(
+            root, "envs", "common", "migrations", "tinydb_to_sqlite.py"
+        )
+        spec = importlib.util.spec_from_file_location("tinydb_to_sqlite", script)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.migrate_tinydb(self.config_path)
 
     def _update_vars(self):
         """Updates dynamic variables"""
