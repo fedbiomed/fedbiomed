@@ -27,7 +27,7 @@ def _channel_setup_request(peer, node, node_id=None):
     return ChannelSetupRequest(
         request_id=_request_id(),
         node_id=node_id or peer.get_peer_id(),
-        dest_node_id=node.get_node_id(),
+        dest_node_id=node.node_id,
     )
 
 
@@ -35,7 +35,7 @@ def _key_request(peer, node, secagg_id="secagg_unknown"):
     return KeyRequest(
         request_id=_request_id(),
         node_id=peer.get_peer_id(),
-        dest_node_id=node.get_node_id(),
+        dest_node_id=node.node_id,
         secagg_id=secagg_id,
     )
 
@@ -67,7 +67,7 @@ def test_channel_setup_request_is_answered_with_the_node_public_key(
     answer = peer.received(ChannelSetupReply)
     assert answer.overlay.setup is True
     assert (answer.overlay.salt, answer.overlay.nonce) == (b"", b"")
-    assert answer.overlay.node_id == node.get_node_id()
+    assert answer.overlay.node_id == node.node_id
     assert answer.overlay.dest_node_id == peer.get_peer_id()
     assert answer.overlay.researcher_id == rq.RESEARCHER_ID
     assert answer.inner.request_id == request.request_id
@@ -108,7 +108,7 @@ def test_application_message_sent_as_channel_setup_is_dropped(node, researcher, 
     overlay = OverlayMessage(
         researcher_id=rq.RESEARCHER_ID,
         node_id=peer.get_peer_id(),
-        dest_node_id=node.get_node_id(),
+        dest_node_id=node.node_id,
         overlay=Serializer.dumps(request.to_dict()),
         setup=True,
         salt=b"",
@@ -130,7 +130,7 @@ def test_message_claiming_another_sender_is_dropped(node, researcher, peer):
     overlay = OverlayMessage(
         researcher_id=rq.RESEARCHER_ID,
         node_id=peer.get_peer_id(),
-        dest_node_id=node.get_node_id(),
+        dest_node_id=node.node_id,
         overlay=Serializer.dumps(forged.to_dict()),
         setup=True,
         salt=b"",

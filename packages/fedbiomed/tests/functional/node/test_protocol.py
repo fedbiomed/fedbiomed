@@ -28,7 +28,7 @@ def test_malformed_request_is_answered_with_a_protocol_error(node, researcher):
     error, request_id = _protocol_error_for(researcher, payload["request_id"])
     assert error.request_id == request_id
     assert error.researcher_id == rq.RESEARCHER_ID
-    assert error.node_id == node.get_node_id()
+    assert error.node_id == node.node_id
     _assert_still_serving(researcher)
 
 

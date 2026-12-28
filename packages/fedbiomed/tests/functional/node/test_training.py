@@ -27,8 +27,8 @@ def test_round_trains_the_model_and_reports_feedback_before_the_reply(
     assert reply.experiment_id == rq.EXPERIMENT_ID
     assert reply.dataset_id == csv_dataset.dataset_id
     assert (reply.node_id, reply.node_name) == (
-        node.get_node_id(),
-        node.get_node_name(),
+        node.node_id,
+        node.node_name,
     )
     assert reply.encrypted is False
     assert reply.state_id is not None
@@ -50,8 +50,8 @@ def test_round_trains_the_model_and_reports_feedback_before_the_reply(
     for message in feedback:
         assert isinstance(message, FeedbackMessage)
         assert message.researcher_id == rq.RESEARCHER_ID
-        assert message.scalar.node_id == node.get_node_id()
-        assert message.scalar.node_name == node.get_node_name()
+        assert message.scalar.node_id == node.node_id
+        assert message.scalar.node_name == node.node_name
         assert message.scalar.train is True
         assert message.scalar.metric
 

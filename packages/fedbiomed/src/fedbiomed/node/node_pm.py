@@ -145,7 +145,7 @@ def _start_node_process(config_path: str, node_args: Union[str, dict]) -> None:
         logger.info("Starting node to node router")
         _node.start_protocol()
         logger.info("Starting task manager")
-        _node.task_manager()
+        _node.job_manager.serve()
 
     except FedbiomedError as exp:
         logger.security_event(

@@ -21,7 +21,7 @@ def test_status_of_an_unknown_plan_is_not_registered(node, researcher):
     assert reply.status == "Not Registered"
     assert reply.training_plan_id is None
     assert reply.experiment_id == rq.EXPERIMENT_ID
-    assert reply.node_id == node.get_node_id()
+    assert reply.node_id == node.node_id
 
 
 def test_submitted_plan_is_pending_under_the_id_the_node_returned(node, researcher):
@@ -48,7 +48,7 @@ def test_resubmitted_plan_keeps_its_id_and_is_not_duplicated(node, researcher):
     assert second.success
     assert "Pending" in second.message
     assert second.training_plan_id == first.training_plan_id
-    plans = node.get_node().tp_security_manager.list_training_plans(verbose=False)
+    plans = node.node.tp_security_manager.list_training_plans(verbose=False)
     assert [p["training_plan_id"] for p in plans] == [first.training_plan_id]
 
 

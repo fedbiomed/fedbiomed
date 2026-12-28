@@ -19,7 +19,7 @@ def test_statistics_are_computed_on_the_dataset(node, researcher, csv_dataset):
     assert reply.request_id == request.request_id
     assert reply.fa_id == request.fa_id
     assert reply.experiment_id == rq.EXPERIMENT_ID
-    assert reply.node_id == node.get_node_id()
+    assert reply.node_id == node.node_id
     assert reply.encrypted is False
     frame = csv_dataset.frame
     assert set(reply.output) == set(frame.columns)

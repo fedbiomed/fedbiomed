@@ -7,6 +7,8 @@ from types import SimpleNamespace
 
 import psutil
 import pytest
+from sqlalchemy import select
+
 from fedbiomed.common.db import get_database
 from fedbiomed.common.exceptions import FedbiomedError
 from fedbiomed.node.db_entries import NodeConnectionStateEntry, NodeProcessStateEntry
@@ -22,7 +24,6 @@ from fedbiomed.transport.client import (
     ClientStatus,
     ResearcherCredentials,
 )
-from sqlalchemy import select
 
 State = NodeProcessManager.State
 NODE_ID = "node-1"
@@ -748,7 +749,7 @@ def node_process(mocker, node_db_path):
 def test_start_node_process_records_the_start_then_runs_the_node(node_process):
     _start_node_process("config.ini", {"gpu": False})
 
-    node_process.node.task_manager.assert_called_once()
+    node_process.node.job_manager.serve.assert_called_once()
     # Recorded before the node is built, so the previous run's state is not
     # read as the current one
     state = NodeConnectionStateManager(node_process.config).get_connection_state()
@@ -768,7 +769,7 @@ def test_start_node_process_reports_failures_without_raising(node_process, step,
     if step == "build":
         node_process.node_class.side_effect = error
     else:
-        node_process.node.task_manager.side_effect = error
+        node_process.node.job_manager.serve.side_effect = error
 
     _start_node_process("config.ini", {"gpu": False})
 

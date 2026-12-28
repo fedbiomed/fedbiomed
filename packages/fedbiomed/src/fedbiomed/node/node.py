@@ -395,7 +395,7 @@ class Node:
             pending_requests=self._pending_requests,
             controller_data=self._controller_data,
         )
-        self._jobs = JobManager(
+        self._job_manager = JobManager(
             store,
             build_router(deps),
             events=self._events,
@@ -406,7 +406,7 @@ class Node:
 
         # Recover jobs left active by a previous run,
         # before messaging starts, so this
-        for job in self._jobs.recover():
+        for job in self._job_manager.recover():
             logger.security_event(
                 operation="job_interrupted",
                 status=job["status"],
@@ -539,28 +539,10 @@ class Node:
     def tp_security_manager(self, manager: TrainingPlanSecurityManager) -> None:
         self._context.tp_security_manager = manager
 
-    def add_task(self, task: Message) -> None:
-        """Submits a request as a job, in the lane of its job class.
-
-        Args:
-            task: Request of the researcher.
-        """
-        self._jobs.submit(
-            task.__name__,
-            task.to_dict(),
-            request_id=getattr(task, "request_id", None),
-            owner_id=getattr(task, "researcher_id", None),
-            experiment_id=getattr(task, "experiment_id", None),
-        )
-        # Log task added to queue
-        logger.security_event(
-            operation="task_queued",
-            status="queued",
-            researcher_id=getattr(task, "researcher_id", None),
-            message_type=task.__name__,
-            experiment_id=getattr(task, "experiment_id", None),
-            request_id=getattr(task, "request_id", None),
-        )
+    @property
+    def job_manager(self) -> JobManager:
+        """Job engine running the requests of the node."""
+        return self._job_manager
 
     def on_message(self, msg: dict):
         """Handler to be used with `Messaging` class (ie the messager).
@@ -611,7 +593,7 @@ class Node:
                 match message.__name__:
                     case OverlayMessage.__name__:
                         self._n2n_router.submit(message)
-                    case kind if self._jobs.accepts(kind):
+                    case kind if self._job_manager.accepts(kind):
                         logger.debug(
                             "Queueing node task type=%s req=%s experiment=%s",
                             kind,
@@ -631,8 +613,15 @@ class Node:
 
     def _submit(self, message: Message) -> None:
         """Submits a request as a job; answers an error if it cannot be queued."""
+        ids = {
+            "request_id": getattr(message, "request_id", None),
+            "experiment_id": getattr(message, "experiment_id", None),
+        }
+        researcher_id = getattr(message, "researcher_id", None)
         try:
-            self.add_task(message)
+            self._job_manager.submit(
+                message.__name__, message.to_dict(), owner_id=researcher_id, **ids
+            )
         except Exception as e:
             # Top level of a researcher request: the node must not crash on it,
             # and the researcher gets no internal detail
@@ -640,9 +629,18 @@ class Node:
             self.send_error(
                 ErrorNumbers.FB300,
                 extra_msg=f"{ErrorNumbers.FB300.value}: Request could not be queued",
-                researcher_id=getattr(message, "researcher_id", "<unknown>"),
-                request_id=getattr(message, "request_id", None),
+                researcher_id=researcher_id or "<unknown>",
+                request_id=ids["request_id"],
             )
+            return
+
+        logger.security_event(
+            operation="task_queued",
+            status="queued",
+            researcher_id=researcher_id,
+            message_type=message.__name__,
+            **ids,
+        )
 
     def _job_context(self, job: dict) -> AbstractContextManager:
         """Security log context of a job."""
@@ -689,17 +687,13 @@ class Node:
                     request_id=request_id,
                 )
 
-    def task_manager(self) -> None:
-        """Runs the jobs of the node until `stop_jobs` is called."""
-        self._jobs.serve()
-
     def stop_jobs(self, reason: str) -> None:
         """Stops the jobs: running ones end `INTERRUPTED`, queued ones stay queued.
 
         Args:
             reason: Why the jobs stop, recorded on the interrupted jobs.
         """
-        self._jobs.shutdown(reason)
+        self._job_manager.shutdown(reason)
         self._events.close()
 
     def start_protocol(self) -> None:

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+
 from fedbiomed.common.certificate_manager import (
     CERT_PURPOSE_CLIENT,
     CERT_PURPOSE_SERVER,
@@ -145,7 +146,7 @@ def node_env(mocker, tmp_path, node_db_path):
     """Node instance with transport and manager dependencies patched.
 
     Its job engine is real, on the test database; its workers run only when a test
-    calls `task_manager`.
+    calls `job_manager.serve`.
     """
     mocker.patch(
         "fedbiomed.transport.controller.GrpcController.__init__",
@@ -381,15 +382,17 @@ def _job(kind="PingRequest", **fields):
 
 @pytest.fixture
 def submit(mocker, node_env):
-    return mocker.patch.object(node_env.node._jobs, "submit", return_value="job_1")
+    return mocker.patch.object(
+        node_env.node._job_manager, "submit", return_value="job_1"
+    )
 
 
-def test_node_add_task_submits_the_request_and_logs_it(mocker, submit, node_env):
-    """`add_task` stores the request as a job of its kind"""
+def test_node_on_message_submits_the_request_and_logs_it(mocker, submit, node_env):
+    """A request is stored as a job of its kind, with its ids"""
     security_event = mocker.patch("fedbiomed.node.node.logger.security_event")
     request = replace(train_request, request_id="request-1")
 
-    node_env.node.add_task(request)
+    node_env.node.on_message(request.to_dict())
 
     submit.assert_called_once_with(
         "TrainRequest",
@@ -398,7 +401,14 @@ def test_node_add_task_submits_the_request_and_logs_it(mocker, submit, node_env)
         owner_id=request.researcher_id,
         experiment_id=request.experiment_id,
     )
-    assert security_event.call_args.kwargs["operation"] == "task_queued"
+    queued = security_event.call_args.kwargs
+    assert queued["operation"] == "task_queued"
+    assert queued["message_type"] == "TrainRequest"
+    assert (queued["request_id"], queued["researcher_id"], queued["experiment_id"]) == (
+        "request-1",
+        request.researcher_id,
+        request.experiment_id,
+    )
 
 
 @pytest.mark.parametrize(
@@ -457,8 +467,11 @@ def test_node_on_message_train_logs_request_lifecycle(mocker, submit, node_env):
     )
 
 
-def test_node_on_message_request_that_cannot_be_queued_is_an_error(submit, node_env):
+def test_node_on_message_request_that_cannot_be_queued_is_an_error(
+    mocker, submit, node_env
+):
     """The researcher gets an error, without the internal cause"""
+    security_event = mocker.patch("fedbiomed.node.node.logger.security_event")
     submit.side_effect = FedbiomedTaskQueueError("disk full at /secret/path")
 
     node_env.node.on_message(replace(ping_request, request_id="request-1").to_dict())
@@ -468,6 +481,8 @@ def test_node_on_message_request_that_cannot_be_queued_is_an_error(submit, node_
     assert error.errnum == ErrorNumbers.FB300.name
     assert error.request_id == "request-1"
     assert "/secret/path" not in error.extra_msg
+    operations = [c.kwargs["operation"] for c in security_event.call_args_list]
+    assert "task_queued" not in operations
 
 
 def test_node_on_message_overlay_goes_to_the_n2n_router(submit, node_env):
@@ -612,9 +627,9 @@ def test_node_init_ends_the_jobs_a_previous_run_left(mocker, node_env):
     assert interrupted == [running["job_id"], queued["job_id"]]
 
 
-def test_node_task_manager_runs_jobs_until_stopped(node_env):
+def test_node_jobs_run_until_stopped(node_env):
     """Requests are run by the workers and answered; `stop_jobs` ends the loop"""
-    thread = threading.Thread(target=node_env.node.task_manager, daemon=True)
+    thread = threading.Thread(target=node_env.node.job_manager.serve, daemon=True)
     thread.start()
     request = replace(ping_request, request_id="request-1")
 
