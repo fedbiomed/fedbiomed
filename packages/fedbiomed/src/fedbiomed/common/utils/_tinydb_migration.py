@@ -76,6 +76,13 @@ def migrate_tinydb(config_path: str) -> None:
             )
         # The script's own log, at its level, for the component's log to hold it
         logger.warning(f"Output of the database migration:\n{result.stderr.strip()}")
+        for source in map(Path, sources):
+            old = source.with_name(f"OLD_{source.name}")
+            if old.exists():
+                logger.warning(f"{source} not renamed: {old.name} already exists")
+            else:
+                source.rename(old)
+                logger.warning(f"Old database {source} renamed to {old.name}")
 
     # Last, once all succeeded: a failed migration leaves the file as it was
     if config["default"]["db"] != str(db):

@@ -1,4 +1,5 @@
 import configparser
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -323,19 +324,26 @@ def test_node_component_writes_migrated_config(tmp_path, monkeypatch):
 # TODO: remove the TinyDB migration before v7.0
 @pytest.mark.parametrize("config_class", [NodeConfig, ResearcherConfig])
 def test_loaded_config_names_the_sqlite_database(tmp_path, monkeypatch, config_class):
-    """A config that names a TinyDB file is corrected on load, and in its file."""
+    """A TinyDB file is migrated and renamed on load, and the config file corrected."""
     monkeypatch.setattr(Config, "vars", dict(Config.vars))
+    # The script of the checkout, not the one installed with the package
+    share_dir = "fedbiomed.common.utils._tinydb_migration.SHARE_DIR"
+    monkeypatch.setattr(share_dir, Path(__file__).resolve().parents[3])
     (tmp_path / "etc").mkdir()
     older = config_class(root=str(tmp_path))
     sqlite = older.get("default", "db")
     older.set("default", "db", sqlite.replace(".sqlite", ".json"))
     older.write()
+    tinydb = Path(older.getpath("default", "db"))
+    tinydb.write_text("{}")
 
     config = config_class(root=str(tmp_path))
 
     assert config.get("default", "db") == sqlite
     config.read()
     assert config.get("default", "db") == sqlite
+    files = {path.name for path in tinydb.parent.glob("*db_*")}
+    assert files == {f"OLD_{tinydb.name}", Path(sqlite).name}
 
 
 def test_researcher_config_generate(config_env):
