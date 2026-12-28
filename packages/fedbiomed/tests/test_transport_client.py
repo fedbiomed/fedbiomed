@@ -45,6 +45,17 @@ _NODE_B = "NODE_0a1b2c3d-aaaa-bbbb-cccc-ddddeeeeffff"
 _RESEARCHER_B = "RESEARCHER_7e6d5c40-9999-8888-7777-666655554444"
 
 
+@pytest.fixture(autouse=True)
+def client_asyncio(monkeypatch):
+    """Gives the client its own `asyncio`, for a patched `sleep` to be only its own.
+
+    Threads left running by other tests would otherwise call the patched one too.
+    """
+    monkeypatch.setattr(
+        "fedbiomed.transport.client.asyncio", SimpleNamespace(**vars(asyncio))
+    )
+
+
 def _rpc_error(code, details=None):
     return grpc.aio.AioRpcError(
         code=code,
