@@ -35,7 +35,6 @@ from fedbiomed.common.utils import (
     get_component_config,
     get_existing_component_db_paths,
     get_method_spec,
-    migrate_tinydb,
     read_file,
 )
 
@@ -485,15 +484,6 @@ class CommonCLI:
 
         for id_, db_path in db_paths.items():
             print(f"{NC}{BOLD}# Trust store of {component_dirs[id_]} ({id_}){NC}")
-            # Components are not loaded here, which is what migrates them otherwise
-            try:
-                migrate_tinydb(
-                    root=os.path.dirname(os.path.dirname(db_path)),
-                    component_id=id_,
-                    db_path=db_path,
-                )
-            except FedbiomedError as e:
-                CommonCLI.error(str(e))
             # Opened as the component it belongs to, so each registration below is
             # held to the rules of the one receiving it
             certificate_manager = CertificateManager(

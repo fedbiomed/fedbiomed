@@ -313,16 +313,13 @@ class Config(metaclass=ABCMeta):
                 fedbiomed_version=__version__,
             )
         else:
+            # TODO: remove the TinyDB migration before v7.0
+            # Here, as every way to start a component loads its configuration
+            # before opening its database. Before reading, as it corrects the file
+            migrate_tinydb(self.config_path)
             self.read()
             # Provide migration
             self.migrate()
-            # Here, as every way to start a component loads its configuration
-            # before opening its database
-            migrate_tinydb(
-                root=self.root,
-                component_id=self.get("default", "id"),
-                db_path=self.getpath("default", "db"),
-            )
 
             logger.security_event(
                 operation="config_load_existing",

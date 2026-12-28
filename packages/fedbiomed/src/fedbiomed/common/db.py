@@ -15,7 +15,6 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from enum import Enum
 from functools import cache
-from pathlib import Path
 from typing import Iterator, List, Optional, Self
 
 from sqlalchemy import Engine, MetaData, create_engine, event, inspect
@@ -91,8 +90,8 @@ def utc_iso(moment: Optional[datetime] = None) -> str:
 # One Database per process: a process only passes its component's path
 @cache
 def get_database(db_path: str) -> Database:
-    """The process's database of a component, at `db_path` with the `.sqlite` suffix."""
-    return Database(str(Path(db_path).with_suffix(".sqlite")))
+    """The process's database of a component, at `db_path`."""
+    return Database(db_path)
 
 
 class DatabaseEntry(MappedAsDataclass, DeclarativeBase, kw_only=True):

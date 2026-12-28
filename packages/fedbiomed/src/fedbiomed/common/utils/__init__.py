@@ -70,6 +70,7 @@ __all__ = [
     "divide",
     "reverse_quantize",
     # _tinydb_migration
+    # TODO: remove the TinyDB migration before v7.0
     "migrate_tinydb",
     # _versions
     "raise_for_version_compatibility",

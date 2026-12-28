@@ -320,6 +320,24 @@ def test_node_component_writes_migrated_config(tmp_path, monkeypatch):
         assert not written.has_option("security", key)
 
 
+# TODO: remove the TinyDB migration before v7.0
+@pytest.mark.parametrize("config_class", [NodeConfig, ResearcherConfig])
+def test_loaded_config_names_the_sqlite_database(tmp_path, monkeypatch, config_class):
+    """A config that names a TinyDB file is corrected on load, and in its file."""
+    monkeypatch.setattr(Config, "vars", dict(Config.vars))
+    (tmp_path / "etc").mkdir()
+    older = config_class(root=str(tmp_path))
+    sqlite = older.get("default", "db")
+    older.set("default", "db", sqlite.replace(".sqlite", ".json"))
+    older.write()
+
+    config = config_class(root=str(tmp_path))
+
+    assert config.get("default", "db") == sqlite
+    config.read()
+    assert config.get("default", "db") == sqlite
+
+
 def test_researcher_config_generate(config_env):
     config = ResearcherConfig(root=str(config_env))
 

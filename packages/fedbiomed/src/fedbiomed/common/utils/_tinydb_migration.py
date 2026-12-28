@@ -1,8 +1,10 @@
 # This file is originally part of Fed-BioMed
 # SPDX-License-Identifier: Apache-2.0
 
-# TODO: remove in v7.0 (issue #1944), with `envs/common/migrations/tinydb_to_sqlite.py`
-# and the calls in `common/config.py` and `common/cli.py`
+# TODO: remove the TinyDB migration before v7.0
+# This file, and the other places marked with the same line: the script
+# `envs/common/migrations/tinydb_to_sqlite.py`, the call in `common/config.py`, the
+# export in `common/utils/__init__.py` and the test in `tests/test_config.py`
 
 import os
 import sqlite3
@@ -15,64 +17,68 @@ from fedbiomed.common.constants import VAR_FOLDER_NAME, ErrorNumbers
 from fedbiomed.common.exceptions import FedbiomedError
 from fedbiomed.common.logger import logger
 
-from ._config_utils import SHARE_DIR
+from ._config_utils import SHARE_DIR, get_component_config
 
 
-def migrate_tinydb(root: str, component_id: str, db_path: str) -> None:
-    """Migrates a component's databases of Fed-BioMed v6.5 and before, once.
+def migrate_tinydb(config_path: str) -> None:
+    """Migrates a component from its databases of Fed-BioMed v6.5 and before, once.
 
-    Must run before anything opens the component's database, which creates it.
+    Afterwards the configuration file names the SQLite database. Must run before
+    anything reads the database path or opens the database, which creates it.
 
     Args:
-        root: Root directory of the component.
-        component_id: ID of the component.
-        db_path: Path of the component's database, as in its configuration.
+        config_path: Path of the component's configuration file.
 
     Raises:
-        FedbiomedError: If the migration fails, or if the component
-            has both old databases and a new one they were not migrated into.
+        FedbiomedError: If the migration fails.
     """
-    database = Path(db_path).with_suffix(".sqlite")
+    config = get_component_config(config_path)
+    component_id = config["default"]["id"]
+    # The configuration may name either file: what is migrated is what exists
+    db = Path(config["default"]["db"]).with_suffix(".sqlite")
+    database = Path(os.path.abspath(Path(config_path).parent / db))
     # The component's own database and, on a node, the one of its GUI
     candidates = [
         database.with_suffix(".json"),
-        Path(root) / VAR_FOLDER_NAME / f"gui_db_{component_id}.json",
+        Path(config_path).parents[1] / VAR_FOLDER_NAME / f"gui_db_{component_id}.json",
     ]
     sources = [str(path) for path in candidates if path.is_file()]
-    if not sources:
-        return
 
+    migrated = False
     if database.is_file():
         with closing(sqlite3.connect(database)) as connection:
             # Set by the migration script on the databases it creates
             (migrated,) = connection.execute("PRAGMA user_version").fetchone()
-        if migrated:
-            return
-        raise FedbiomedError(
-            f"{ErrorNumbers.FB634.value}: {', '.join(sources)} from Fed-BioMed v6.5 "
-            f"or before were not migrated, and {database} already exists. Move "
-            f"{database} away to migrate them, or move them away to keep using it."
-        )
 
-    script = os.path.join(
-        SHARE_DIR, "envs", "common", "migrations", "tinydb_to_sqlite.py"
-    )
-    result = subprocess.run(
-        [sys.executable, script, str(database), *sources],
-        capture_output=True,
-        text=True,
-    )
-    logger.security_event(
-        operation="database_migration",
-        status="failure" if result.returncode else "success",
-        component_id=component_id,
-        sources=sources,
-        database=str(database),
-    )
-    if result.returncode:
-        raise FedbiomedError(
-            f"{ErrorNumbers.FB634.value}: Cannot migrate {', '.join(sources)}: "
-            f"{result.stderr.strip()}"
+    if sources and not migrated:
+        script = os.path.join(
+            SHARE_DIR, "envs", "common", "migrations", "tinydb_to_sqlite.py"
         )
-    # A warning, for the skipped rows to show at the default log level
-    logger.warning(result.stdout)
+        result = subprocess.run(
+            [sys.executable, script, config_path, *sources],
+            capture_output=True,
+            text=True,
+        )
+        logger.security_event(
+            operation="database_migration",
+            status="failure" if result.returncode else "success",
+            component_id=component_id,
+            sources=sources,
+            database=str(database),
+        )
+        if result.returncode:
+            # The reason is the last line, after what the script logged
+            reason = result.stderr.strip().rpartition("\n")[2]
+            logger.error(f"Migration failed: {reason}")
+            raise FedbiomedError(
+                f"{ErrorNumbers.FB634.value}: Cannot migrate {', '.join(sources)}: "
+                f"{reason}"
+            )
+        # The script's own log, at its level, for the component's log to hold it
+        logger.warning(f"Output of the database migration:\n{result.stderr.strip()}")
+
+    # Last, once all succeeded: a failed migration leaves the file as it was
+    if config["default"]["db"] != str(db):
+        config["default"]["db"] = str(db)
+        with open(config_path, "w", encoding="UTF-8") as file:
+            config.write(file)

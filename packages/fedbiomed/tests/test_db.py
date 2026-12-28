@@ -348,11 +348,6 @@ def test_get_database_returns_one_instance_per_file(tmp_path):
     assert get_database(str(tmp_path / "b.sqlite")) is not first
 
 
-def test_get_database_uses_sqlite_file_next_to_db_path(tmp_path):
-    get_database(str(tmp_path / "db_node.json")).create_tables([Item])
-    assert (tmp_path / "db_node.sqlite").exists()
-
-
 def test_create_tables_creates_only_the_given_tables(database):
     tables = inspect(database._engine).get_table_names()
     assert "TestItems" in tables
