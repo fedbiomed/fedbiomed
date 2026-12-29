@@ -4,7 +4,8 @@ import os
 import threading
 from typing import Any, Dict, List, Optional
 
-from fedbiomed.common.constants import DatasetTypes
+from fedbiomed.common.constants import JOBS_FOLDER_NAME, DatasetTypes
+from fedbiomed.common.jobs import JobStore
 from fedbiomed.node.config import NodeComponent, NodeConfig
 from fedbiomed.node.node import Node
 from fedbiomed.node.node_pm import DEFAULT_NODE_ARGS
@@ -48,7 +49,7 @@ class RunningNode:
             security: Overrides of `DEFAULT_SECURITY`.
         """
         self._researcher = researcher
-        self._task_manager_error: Optional[BaseException] = None
+        self._job_loop_error: Optional[BaseException] = None
 
         config = NodeComponent().initiate(root=root, alias=name)
         for key, value in {**DEFAULT_SECURITY, **(security or {})}.items():
@@ -58,37 +59,42 @@ class RunningNode:
 
         self._node = Node(config, dict(DEFAULT_NODE_ARGS))
         self._node.start_protocol()
-        self._task_manager = threading.Thread(
-            target=self._run_task_manager, name="fbm-test-task-manager", daemon=True
+        self._job_loop = threading.Thread(
+            target=self._run_job_loop, name="fbm-test-job-loop", daemon=True
         )
-        self._task_manager.start()
+        self._job_loop.start()
 
-    def _run_task_manager(self) -> None:
-        """Runs the node's task loop, keeping whatever ends it for the teardown."""
+    def _run_job_loop(self) -> None:
+        """Runs the node's job loop, keeping whatever ends it for the teardown."""
         try:
-            self._node.task_manager()
+            self._node.job_manager.serve()
         except BaseException as exp:  # noqa: BLE001 - reported by the teardown
-            self._task_manager_error = exp
+            self._job_loop_error = exp
 
     # --- access -----------------------------------------------------------------
 
-    def get_node(self) -> Node:
+    @property
+    def node(self) -> Node:
         """The `Node` under test."""
         return self._node
 
-    def get_config(self) -> NodeConfig:
+    @property
+    def config(self) -> NodeConfig:
         """Configuration of the node."""
         return self._config
 
-    def get_node_id(self) -> str:
+    @property
+    def node_id(self) -> str:
         """ID of the node."""
         return self._node.node_id
 
-    def get_node_name(self) -> str:
+    @property
+    def node_name(self) -> str:
         """Name of the node."""
         return self._node.node_name
 
-    def get_db(self) -> str:
+    @property
+    def db(self) -> str:
         """Path of the node database."""
         return self._config.getpath("default", "db")
 
@@ -127,7 +133,7 @@ class RunningNode:
         self, element: int, secagg_id: str, experiment_id: str
     ) -> Optional[dict]:
         """The secure aggregation context the node stored, if any."""
-        return SecaggManager(self.get_db(), element)().get(secagg_id, experiment_id)
+        return SecaggManager(self.db, element)().get(secagg_id, experiment_id)
 
     def add_secagg_context(
         self,
@@ -138,13 +144,37 @@ class RunningNode:
         context: dict,
     ) -> None:
         """Stores a secure aggregation context, as a completed setup does."""
-        SecaggManager(self.get_db(), element)().add(
+        SecaggManager(self.db, element)().add(
             secagg_id, parties, context, experiment_id
         )
 
     def get_dataset(self, dataset_id: str, scope: str = "both") -> Optional[dict]:
         """A dataset registered or derived on the node."""
         return self._node.dataset_manager.get_dataset(dataset_id, scope=scope)
+
+    # --- the node's jobs, as the node CLI or GUI sees them -------------------------
+
+    def jobs(self) -> List[dict]:
+        """Jobs the node recorded, newest first, read from another `JobStore`."""
+        return self._job_store().list(limit=None)
+
+    def job_of(self, request_id: str) -> Optional[dict]:
+        """The job the node recorded for a request, if any."""
+        return next((j for j in self.jobs() if j["request_id"] == request_id), None)
+
+    def cancel_job(self, request_id: str, reason: str = "operator") -> Optional[dict]:
+        """Flags the job of a request for cancel, as the node CLI does.
+
+        Returns:
+            The job's row, or None if no active job answers the request.
+        """
+        return self._job_store().request_cancel(
+            request_id=request_id, source="node_cli", reason=reason
+        )
+
+    def _job_store(self) -> JobStore:
+        """A store of its own on the node database, standing in for another process."""
+        return JobStore(self.db, os.path.join(self._config.root, JOBS_FOLDER_NAME))
 
     # --- health -----------------------------------------------------------------
 
@@ -154,21 +184,16 @@ class RunningNode:
             f"node message handler raised:\n{error}"
             for error in self._researcher.get_errors()
         ]
-        if self._task_manager_error is not None:
-            problems.append(f"task manager stopped: {self._task_manager_error!r}")
-        elif not self._task_manager.is_alive():
-            problems.append("task manager stopped")
+        if self._job_loop_error is not None:
+            problems.append(f"job loop stopped: {self._job_loop_error!r}")
+        elif not self._job_loop.is_alive():
+            problems.append("job loop stopped")
         return problems
 
     def stop(self) -> None:
-        """Stops the node as far as the node allows.
-
-        The task loop has no stop today: its daemon thread stays blocked on the
-        empty queue. Once the job system exists, `stop_jobs` ends it.
-        """
-        stop_jobs = getattr(self._node, "stop_jobs", None)
-        if callable(stop_jobs):
-            stop_jobs("functional test teardown")
+        """Stops the node's jobs, which ends its job loop, and its transport."""
+        self._node.stop_jobs("functional test teardown")
+        self._job_loop.join(5)
         self._researcher.close()
 
 

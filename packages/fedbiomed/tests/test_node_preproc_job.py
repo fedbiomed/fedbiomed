@@ -1,7 +1,7 @@
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-
 from fedbiomed.common.constants import ErrorNumbers, PreprocType
 from fedbiomed.common.message import ErrorMessage, PreprocReply, PreprocRequest
 from fedbiomed.node.jobs import _preproc_job
@@ -136,6 +136,41 @@ def test_preproc_job_init(
     assert job._preproc_id == preproc_request.preproc_id
     assert job._preproc_args_raw == preproc_request.preproc_args
     assert job._state_id == preproc_request.state_id
+
+
+def test_create_builds_the_job_from_the_node(preproc_request):
+    config = MagicMock(root="/root")
+    config.getbool.side_effect = lambda section, key: {
+        ("security", "allow_preproc"): False
+    }[(section, key)]
+    config.getpath.return_value = "node.db"
+    deps = SimpleNamespace(
+        context=SimpleNamespace(config=config, dataset_manager=MagicMock()),
+        node_id="node_1",
+        node_name="Toto",
+    )
+
+    job = PreprocJob.create(MagicMock(), preproc_request, deps)
+
+    assert job._request is preproc_request
+    assert (job._dir, job._db) == ("/root", "node.db")
+    assert (job._node_id, job._node_name) == ("node_1", "Toto")
+    assert job._dataset_manager is deps.context.dataset_manager
+    assert job._allow_preproc is False
+    config.getpath.assert_called_once_with("default", "db")
+
+
+def test_run_logs_start_and_complete_around_the_preprocessing(mocker, preproc_job_args):
+    job = PreprocJob(**preproc_job_args)
+    security_event = mocker.patch(
+        "fedbiomed.node.jobs._preproc_job.logger.security_event"
+    )
+    preprocessing = mocker.patch.object(job, "_run_preprocessing", return_value="reply")
+
+    assert job.run() == "reply"
+    preprocessing.assert_called_once_with()
+    operations = [c.kwargs["operation"] for c in security_event.call_args_list]
+    assert operations == ["preprocessing_start", "preprocessing_complete"]
 
 
 def test_run_success(

@@ -748,7 +748,7 @@ def node_process(mocker, node_db_path):
 def test_start_node_process_records_the_start_then_runs_the_node(node_process):
     _start_node_process("config.ini", {"gpu": False})
 
-    node_process.node.task_manager.assert_called_once()
+    node_process.node.job_manager.serve.assert_called_once()
     # Recorded before the node is built, so the previous run's state is not
     # read as the current one
     state = NodeConnectionStateManager(node_process.config).get_connection_state()
@@ -768,7 +768,7 @@ def test_start_node_process_reports_failures_without_raising(node_process, step,
     if step == "build":
         node_process.node_class.side_effect = error
     else:
-        node_process.node.task_manager.side_effect = error
+        node_process.node.job_manager.serve.side_effect = error
 
     _start_node_process("config.ini", {"gpu": False})
 
@@ -809,6 +809,12 @@ def test_signal_stops_the_node_and_tells_the_researcher(
         handler(signal.SIGTERM, None)
 
     assert exit_info.value.code == signal.SIGTERM
+    # A second signal does not interrupt the cleanup
+    assert node_process.signal_handlers == {
+        signal.SIGTERM: signal.SIG_IGN,
+        signal.SIGINT: signal.SIG_IGN,
+    }
+    node_process.node.stop_jobs.assert_called_once_with("node stopped")
     assert node_process.node.send_error.called is connected
     state = NodeConnectionStateManager(node_process.config).get_connection_state()
     assert state.operation == ("node_stopped" if connected else "node_starting")

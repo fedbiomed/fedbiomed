@@ -64,7 +64,12 @@ def _start_node_process(config_path: str, node_args: Union[str, dict]) -> None:
         Raises:
            SystemExit: Always raised.
         """
+        # Ctrl-C sends two signals: the second must not run this inside itself
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
         try:
+            if _node:
+                _node.stop_jobs("node stopped")
             if _node and _node.is_connected():
                 logger.security_event(
                     operation="node_stopped",
@@ -143,7 +148,7 @@ def _start_node_process(config_path: str, node_args: Union[str, dict]) -> None:
         logger.info("Starting node to node router")
         _node.start_protocol()
         logger.info("Starting task manager")
-        _node.task_manager()
+        _node.job_manager.serve()
 
     except FedbiomedError as exp:
         logger.security_event(

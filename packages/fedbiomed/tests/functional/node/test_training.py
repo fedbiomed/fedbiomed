@@ -1,11 +1,15 @@
 """Training rounds: a train request in, feedback and a train reply out."""
 
 import torch
-
 from fedbiomed.common.message import ErrorMessage, FeedbackMessage, TrainReply
+
 from functional.node.harness import requests as rq
 from functional.node.harness.flows import approve
-from functional.node.harness.training_plans import FailingTP, TinyRegressionTP
+from functional.node.harness.training_plans import (
+    ExitingTP,
+    FailingTP,
+    TinyRegressionTP,
+)
 
 
 def _train(researcher, request, timeout=60):
@@ -27,8 +31,8 @@ def test_round_trains_the_model_and_reports_feedback_before_the_reply(
     assert reply.experiment_id == rq.EXPERIMENT_ID
     assert reply.dataset_id == csv_dataset.dataset_id
     assert (reply.node_id, reply.node_name) == (
-        node.get_node_id(),
-        node.get_node_name(),
+        node.node_id,
+        node.node_name,
     )
     assert reply.encrypted is False
     assert reply.state_id is not None
@@ -50,8 +54,8 @@ def test_round_trains_the_model_and_reports_feedback_before_the_reply(
     for message in feedback:
         assert isinstance(message, FeedbackMessage)
         assert message.researcher_id == rq.RESEARCHER_ID
-        assert message.scalar.node_id == node.get_node_id()
-        assert message.scalar.node_name == node.get_node_name()
+        assert message.scalar.node_id == node.node_id
+        assert message.scalar.node_name == node.node_name
         assert message.scalar.train is True
         assert message.scalar.metric
 
@@ -145,6 +149,21 @@ def test_round_whose_training_step_fails_reports_the_failure(
     assert isinstance(reply, TrainReply)
     assert not reply.success
     assert "Cannot train model in round" in reply.msg
+
+
+def test_training_plan_that_exits_is_answered_and_the_node_keeps_training(
+    node, researcher, csv_dataset, approved_tp
+):
+    approve(node, researcher, ExitingTP)
+    request = rq.train(ExitingTP, csv_dataset.dataset_id)
+
+    reply = _train(researcher, request)
+
+    assert isinstance(reply, ErrorMessage), reply
+    assert reply.errnum == "FB300"
+    assert node.job_of(request.request_id)["status"] == "FAILED"
+    reply = _train(researcher, rq.train(approved_tp, csv_dataset.dataset_id))
+    assert reply.success, reply.msg
 
 
 def test_node_without_approval_trains_an_unregistered_plan(

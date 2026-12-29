@@ -34,7 +34,7 @@ def _peer_request(peer, node, cls, secagg_id):
     return cls(
         request_id=REQUEST_PREFIX + str(uuid.uuid4()),
         node_id=peer.get_peer_id(),
-        dest_node_id=node.get_node_id(),
+        dest_node_id=node.node_id,
         secagg_id=secagg_id,
     )
 
@@ -45,7 +45,7 @@ def _assert_error(reply, request, errnum, node):
     assert reply.researcher_id == rq.RESEARCHER_ID
     assert reply.errnum == errnum, reply.extra_msg
     # Errors go to the researcher: nothing of the node's file system may leak
-    assert node.get_config().root not in reply.extra_msg, reply.extra_msg
+    assert node.config.root not in reply.extra_msg, reply.extra_msg
 
 
 # --- delete ---------------------------------------------------------------------
@@ -60,7 +60,7 @@ def test_deleting_a_missing_context_is_an_error(node, researcher):
 def test_deleting_a_context_removes_it(node, researcher):
     secagg_id = _secagg_id()
     node.add_secagg_context(
-        DH, secagg_id, rq.EXPERIMENT_ID, [node.get_node_id(), "other"], {"other": b"k"}
+        DH, secagg_id, rq.EXPERIMENT_ID, [node.node_id, "other"], {"other": b"k"}
     )
     request = rq.secagg_delete(DH, secagg_id)
 
@@ -79,7 +79,7 @@ def test_deleting_a_context_removes_it(node, researcher):
 
 
 def test_setup_with_too_few_parties_is_an_error(node, researcher):
-    request = rq.secagg_setup(DH, _secagg_id(), [node.get_node_id()])
+    request = rq.secagg_setup(DH, _secagg_id(), [node.node_id])
 
     _assert_error(researcher.ask(request), request, "FB318", node)
 
@@ -97,7 +97,7 @@ def test_diffie_hellman_setup_agrees_a_key_with_the_other_node(node, researcher,
             public_key=peer_key.export_public_key(),
         ),
     )
-    request = rq.secagg_setup(DH, secagg_id, [node.get_node_id(), peer.get_peer_id()])
+    request = rq.secagg_setup(DH, secagg_id, [node.node_id, peer.get_peer_id()])
 
     researcher.deliver(request)
 
@@ -119,14 +119,14 @@ def test_diffie_hellman_setup_agrees_a_key_with_the_other_node(node, researcher,
     assert isinstance(reply, SecaggReply), reply
     assert reply.success
     assert reply.secagg_id == secagg_id
-    assert reply.node_id == node.get_node_id()
+    assert reply.node_id == node.node_id
 
     context = node.secagg_context(DH, secagg_id, rq.EXPERIMENT_ID)
     agreed = DHKeyAgreement(
         node_u_id=peer.get_peer_id(),
         node_u_dh_key=peer_key,
         session_salt=bytes(secagg_id, "utf-8"),
-    ).agree(node.get_node_id(), node_key.public_key)
+    ).agree(node.node_id, node_key.public_key)
     assert context["context"][peer.get_peer_id()] == agreed
 
 
@@ -144,7 +144,7 @@ def test_server_key_setup_shares_the_key_with_the_other_node(node, researcher, p
         ),
     )
     request = rq.secagg_setup(
-        SERVER_KEY, secagg_id, [node.get_node_id(), peer.get_peer_id()], additive=True
+        SERVER_KEY, secagg_id, [node.node_id, peer.get_peer_id()], additive=True
     )
 
     researcher.deliver(request)
@@ -167,9 +167,7 @@ def test_server_key_setup_shares_the_key_with_the_other_node(node, researcher, p
 def test_setup_fails_when_the_other_node_does_not_answer(
     node, researcher, peer, short_n2n_timeout
 ):
-    request = rq.secagg_setup(
-        DH, _secagg_id(), [node.get_node_id(), peer.get_peer_id()]
-    )
+    request = rq.secagg_setup(DH, _secagg_id(), [node.node_id, peer.get_peer_id()])
 
     _assert_error(researcher.ask(request, timeout=20), request, "FB318", node)
     assert isinstance(researcher.ask(rq.ping()), PingReply)

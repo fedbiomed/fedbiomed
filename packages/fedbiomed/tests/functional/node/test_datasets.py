@@ -12,8 +12,8 @@ def test_ping_is_answered_with_the_node_identity(node, researcher):
     assert isinstance(reply, PingReply)
     assert reply.request_id == request.request_id
     assert reply.researcher_id == rq.RESEARCHER_ID
-    assert reply.node_id == node.get_node_id()
-    assert reply.node_name == node.get_node_name()
+    assert reply.node_id == node.node_id
+    assert reply.node_name == node.node_name
 
 
 def test_search_returns_the_dataset_carrying_the_tag_without_its_path(
@@ -25,7 +25,7 @@ def test_search_returns_the_dataset_carrying_the_tag_without_its_path(
 
     assert isinstance(reply, SearchReply)
     assert reply.request_id == request.request_id
-    assert reply.node_id == node.get_node_id()
+    assert reply.node_id == node.node_id
     assert reply.count == 1
     (dataset,) = reply.databases
     assert dataset["dataset_id"] == csv_dataset.dataset_id

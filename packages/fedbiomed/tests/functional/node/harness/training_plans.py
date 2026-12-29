@@ -6,7 +6,6 @@ self-contained, with every import it needs listed in `init_dependencies`.
 
 import torch
 import torch.nn as nn
-
 from fedbiomed.common.datamanager import DataManager
 from fedbiomed.common.dataset import TabularDataset
 from fedbiomed.common.training_plans import TorchTrainingPlan
@@ -48,6 +47,28 @@ class FailingTP(TorchTrainingPlan):
 
     def training_step(self, data, target):
         raise RuntimeError("training step failure requested by the test")
+
+    def training_data(self):
+        dataset = TabularDataset(
+            input_columns=["x1", "x2"],
+            target_columns=["y"],
+            transform=lambda xs: torch.as_tensor(xs, dtype=torch.float32),
+            target_transform=lambda xs: torch.as_tensor(xs, dtype=torch.float32),
+        )
+        return DataManager(dataset=dataset, shuffle=False)
+
+
+class ExitingTP(TorchTrainingPlan):
+    """Exits in its first training step."""
+
+    def init_dependencies(self):
+        return ["from fedbiomed.common.dataset import TabularDataset"]
+
+    def init_model(self, model_args):
+        return nn.Linear(2, 1)
+
+    def training_step(self, data, target):
+        raise SystemExit("exit requested by the test")
 
     def training_data(self):
         dataset = TabularDataset(

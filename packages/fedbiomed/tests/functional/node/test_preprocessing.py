@@ -48,7 +48,7 @@ def test_standardize_step_derives_a_dataset_on_the_node(
     assert isinstance(reply, PreprocReply), reply
     assert reply.request_id == request.request_id
     assert reply.experiment_id == rq.EXPERIMENT_ID
-    assert reply.node_id == node.get_node_id()
+    assert reply.node_id == node.node_id
     assert reply.state_id is not None
     derived_id = reply.preproc_output["standardized_dataset"]["dataset_id"]
     derived = node.get_dataset(derived_id, scope="dynamic")
