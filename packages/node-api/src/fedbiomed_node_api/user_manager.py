@@ -20,19 +20,16 @@ class UserManager:
     transaction of the node's database.
     """
 
-    # Tables this manager owns; the only ones it reads or writes
-    MODELS = (UserEntry, UserRequestEntry)
     # Left out of the rows given to the routes
     _HIDDEN_FIELDS = ("password_hash",)
 
     def __init__(self, db: str) -> None:
-        """Initialize with the node's database, creating the missing `MODELS` tables.
+        """Initialize with the node's database.
 
         Args:
             db: Path of the node's database file, as in its config.
         """
         self._database = get_database(db)
-        self._database.create_tables(self.MODELS)
 
     @staticmethod
     def _hash(password: str) -> str:

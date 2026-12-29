@@ -12,6 +12,7 @@ from fedbiomed.common.certificate_manager import (
     TrustedCertificateBundle,
 )
 from fedbiomed.common.constants import ComponentType, MessageType
+from fedbiomed.common.db_migrations import upgrade_database
 from fedbiomed.common.message import (
     ApprovalReply,
     ErrorMessage,
@@ -703,6 +704,7 @@ def mtls_requests_env():
             ("certificate", "public_key"): os.path.join(tmp, "certificate.pem"),
         }[(section, option)]
         config_mock.config_path = os.path.join(tmp, "config.ini")
+        upgrade_database(db_path, "RESEARCHER")
         certificate_manager = CertificateManager(
             db_path=db_path, component_type=ComponentType.RESEARCHER.name
         )

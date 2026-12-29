@@ -4,6 +4,7 @@ import shutil
 import tempfile
 
 import pytest
+from fedbiomed.common.db_migrations import upgrade_database
 
 # Default researcher workflow tests to debug-mode exception behavior.
 os.environ.setdefault(
@@ -20,11 +21,15 @@ if "FBM_RESEARCHER_COMPONENT_ROOT" not in os.environ:
 
 @pytest.fixture
 def node_db_path(tmp_path):
-    """Database path of the node a test runs."""
-    return str(tmp_path / "node.sqlite")
+    """Path of the database of the node a test runs, with its tables."""
+    path = str(tmp_path / "node.sqlite")
+    upgrade_database(path, "NODE")
+    return path
 
 
 @pytest.fixture
 def researcher_db_path(tmp_path):
-    """Database path of the researcher a test runs."""
-    return str(tmp_path / "researcher.sqlite")
+    """Path of the database of the researcher a test runs, with its tables."""
+    path = str(tmp_path / "researcher.sqlite")
+    upgrade_database(path, "RESEARCHER")
+    return path

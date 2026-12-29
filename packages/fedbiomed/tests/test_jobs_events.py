@@ -2,7 +2,6 @@ import threading
 import time
 
 import pytest
-
 from fedbiomed.common.exceptions import FedbiomedTaskQueueError
 from fedbiomed.common.jobs import EventBus, JobStatus, JobStore, JobTopic
 

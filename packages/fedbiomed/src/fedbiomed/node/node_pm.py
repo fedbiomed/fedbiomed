@@ -179,9 +179,6 @@ def _start_node_process(config_path: str, node_args: Union[str, dict]) -> None:
 class NodeProcessManager:
     """Manages the node subprocess of a configuration, and its state in the node database."""
 
-    # Tables this manager owns; the only ones it reads or writes
-    MODELS = (NodeProcessStateEntry,)
-
     class State(enum.Enum):
         """State of the node process."""
 
@@ -191,7 +188,7 @@ class NodeProcessManager:
         UNKNOWN = "unknown"  # no state saved: the node was never started
 
     def __init__(self, config: NodeConfig) -> None:
-        """Initialize with the node's database, creating the missing `MODELS` tables.
+        """Initialize with the node's database.
 
         Args:
             config: Configuration of the node to spawn and manage.
@@ -200,7 +197,6 @@ class NodeProcessManager:
         self._node_id = config.get("default", "id")
         self._node_name = config.get("default", "name")
         self._database = get_database(config.getpath("default", "db"))
-        self._database.create_tables(self.MODELS)
 
     @staticmethod
     def _build_actor(actor: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -550,18 +546,14 @@ class NodeConnectionStateManager:
     process - typically the GUI - reads the last known state without parsing logs.
     """
 
-    # Tables this manager owns; the only ones it reads or writes
-    MODELS = (NodeConnectionStateEntry,)
-
     def __init__(self, config: NodeConfig) -> None:
-        """Initialize with the node's database, creating the missing `MODELS` tables.
+        """Initialize with the node's database.
 
         Args:
             config: Node configuration object providing the node id and database.
         """
         self._node_id = config.get("default", "id")
         self._database = get_database(config.getpath("default", "db"))
-        self._database.create_tables(self.MODELS)
 
     def set_state(
         self,

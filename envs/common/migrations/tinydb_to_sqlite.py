@@ -31,6 +31,7 @@ import psutil
 from fedbiomed.common.constants import VAR_FOLDER_NAME, ErrorNumbers
 from fedbiomed.common.db import DatabaseEntry, get_database, utc_iso
 from fedbiomed.common.db_entries import CertificateEntry, SecaggEntry
+from fedbiomed.common.db_migrations import upgrade_database
 from fedbiomed.common.exceptions import FedbiomedError
 from fedbiomed.common.logger import logger
 from fedbiomed.common.utils import get_component_config
@@ -87,6 +88,7 @@ class ComponentFiles:
         self.config = get_component_config(config_path)
         component = self.config["default"]
         self.component_id = component["id"]
+        self.component_type = component["component"]
         # The configuration may name either file: what is migrated is what exists
         self.config_db = str(Path(component["db"]).with_suffix(".sqlite"))
         self.database = Path(os.path.abspath(self.config_path.parent / self.config_db))
@@ -145,7 +147,7 @@ def _migrate(files: ComponentFiles, check_signals: Callable[[], None]) -> None:
             _check_ready(files)
             with _restored_on_failure(files):
                 migration = _create_database(
-                    files.database, files.sources, check_signals
+                    files.database, files.sources, files.component_type, check_signals
                 )
                 check_signals()
                 _switch_to_sqlite(files)
@@ -291,7 +293,10 @@ def _processes_using(paths: list[Path]) -> dict[int, str]:
 
 
 def _create_database(
-    database: Path, sources: list[Path], check_signals: Callable[[], None]
+    database: Path,
+    sources: list[Path],
+    component_type: str,
+    check_signals: Callable[[], None],
 ) -> "TinyDBMigration":
     """Creates the SQLite `database` from the TinyDB files."""
     tables = {}
@@ -302,7 +307,7 @@ def _create_database(
     # Built aside, so that an interrupted migration leaves no database behind
     with TemporaryDirectory(dir=database.parent, prefix=BUILD_FOLDER_PREFIX) as folder:
         building = os.path.join(folder, database.name)
-        migration = TinyDBMigration(building, check_signals)
+        migration = TinyDBMigration(building, component_type, check_signals)
         migration.migrate(tables)
         migration.close()
         with closing(sqlite3.connect(building)) as connection:
@@ -350,13 +355,17 @@ class TinyDBMigration:
     # Training plan dates before SQLite, in the node's local time
     TRAINING_PLAN_DATE_FORMAT = "%d-%m-%Y %H:%M:%S.%f"
 
-    def __init__(self, db_path: str, check_signals: Callable[[], None]):
+    def __init__(
+        self, db_path: str, component_type: str, check_signals: Callable[[], None]
+    ):
         """Migration into the SQLite database of the component at `db_path`.
 
         Args:
             db_path: Path of the SQLite database.
+            component_type: Type of the component, `NODE` or `RESEARCHER`.
             check_signals: Called before each row, raises to stop the migration.
         """
+        upgrade_database(db_path, component_type)
         self._database = get_database(db_path)
         self._check_signals = check_signals
         self.report: dict[str, TableReport] = {}
@@ -410,11 +419,6 @@ class TinyDBMigration:
         """
         tables = dict(tables)
         models = {**self.TABLE_MODELS, **self._gui_models(tables)}
-        targets = {models[table] for table in tables if table in models}
-        if targets & {DatasetEntry, DynamicDatasetEntry}:
-            # Their foreign keys need these tables, even without rows to migrate
-            targets |= {DlpEntry, DatasetEntry}
-        self._database.create_tables(list(targets))
 
         for table, reason in self.DROPPED_TABLES.items():
             if table in tables:

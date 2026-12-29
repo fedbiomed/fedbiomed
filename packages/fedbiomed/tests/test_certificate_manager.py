@@ -1373,11 +1373,10 @@ def test_unreadable_certificate_store_is_registered_as_event(bundle_expiry_env):
     assert events[0].kwargs["db_path"] == env.db_path
 
 
-def test_absent_certificate_store_reads_as_empty(bundle_expiry_env):
-    """A database that was never created reads as an empty bundle, not an error:
-    it is created when opened, so there is nothing to 'keep'."""
+def test_certificate_store_without_certificates_reads_as_empty(bundle_expiry_env):
+    """An empty bundle, not an error."""
     env = bundle_expiry_env
-    provider = TrustedCertificateBundle(f"{env.db_path}.missing")
+    provider = TrustedCertificateBundle(env.db_path)
 
     assert provider() == b""
     assert not _events(env.logger.security_event, "certificate_store_unreadable")
