@@ -64,6 +64,9 @@ def _start_node_process(config_path: str, node_args: Union[str, dict]) -> None:
         Raises:
            SystemExit: Always raised.
         """
+        # Ctrl-C sends two signals: the second must not run this inside itself
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
         try:
             if _node:
                 _node.stop_jobs("node stopped")

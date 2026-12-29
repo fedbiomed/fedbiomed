@@ -51,7 +51,7 @@ class JobManager:
 
         Args:
             store: Store of the jobs.
-            router: Job types by kind.
+            router: Job classes by kind.
             events: Bus the job events go through; written straight to `store`
                 if None. The manager does not close it.
             slots: Number of worker threads per queue; `{"default": 1}` if None.
@@ -232,14 +232,22 @@ class JobManager:
         return jobs
 
     def serve(self) -> None:
-        """Starts the workers, then runs the loop in the calling thread until `shutdown`."""
-        self._ensure_workers()
-        self._loop()
+        """Starts the workers and the loop, then blocks until `shutdown`.
 
-    def start(self) -> None:
-        """Starts the workers and the loop in background threads."""
+        The caller holds no lock of the manager: its signal handlers may call `shutdown`.
+        """
+        self.start().join()
+
+    def start(self) -> threading.Thread:
+        """Starts the workers and the loop in background threads.
+
+        Returns:
+            The thread of the loop, which ends at `shutdown`.
+        """
         self._ensure_workers()
-        threading.Thread(target=self._loop, name="fbm-job-loop", daemon=True).start()
+        loop = threading.Thread(target=self._loop, name="fbm-job-loop", daemon=True)
+        loop.start()
+        return loop
 
     def shutdown(self, reason: str) -> None:
         """Stops the workers and ends the running jobs `INTERRUPTED`.

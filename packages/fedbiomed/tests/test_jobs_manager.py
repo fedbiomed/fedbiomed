@@ -458,13 +458,17 @@ def test_runner_cancel_wins_when_swallowed(store, router):
     assert store.load_result(job["job_id"]) is None
 
 
-def test_runner_base_exception_interrupts_and_reraises(store, router):
-    job = _running(store, "interrupt")
+@pytest.mark.parametrize(
+    "kind, error", [("exit", "SystemExit()"), ("interrupt", "KeyboardInterrupt()")]
+)
+def test_runner_base_exception_fails_the_job(store, router, kind, error):
+    job = _running(store, kind)
 
-    with pytest.raises(KeyboardInterrupt):
-        JobRunner(store, router).execute(job, CancelToken(job["job_id"]))
+    outcome = JobRunner(store, router).execute(job, CancelToken(job["job_id"]))
 
-    assert store.get(job["job_id"])["status"] == "INTERRUPTED"
+    assert (outcome.status, outcome.error) == (JobStatus.FAILED, error)
+    assert outcome.recorded
+    assert store.get(job["job_id"])["status"] == "FAILED"
     assert current_job() is None
 
 
@@ -682,13 +686,36 @@ def test_shutdown_interrupts_running_jobs(make_manager, store, hooks, blocking):
         manager.submit("echo", {})
 
 
-@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
-def test_dead_worker_is_restarted(make_manager, store, hooks):
-    manager = make_manager()
+def test_job_that_exits_is_done_and_keeps_its_worker(make_manager, hooks):
+    """`on_done` is what answers the researcher"""
+    manager = make_manager(slots={"default": 1})
     manager.start()
+    workers = dict(manager._workers)
 
     exit_id = manager.submit("exit", {})
-    _wait_for(lambda: store.get(exit_id)["status"] == "INTERRUPTED")
+    echo_id = manager.submit("echo", {})
+
+    assert hooks.wait_done(exit_id).status == JobStatus.FAILED
+    assert hooks.wait_done(echo_id).status == JobStatus.SUCCEEDED
+    assert manager._workers == workers
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_dead_worker_is_restarted(mocker, make_manager, store, hooks):
+    claim = store.claim
+    died = threading.Event()
+
+    def claim_dying_once(*args):
+        if not died.is_set():
+            died.set()
+            raise SystemExit
+        return claim(*args)
+
+    mocker.patch.object(store, "claim", side_effect=claim_dying_once)
+    manager = make_manager(slots={"default": 1})
+    manager.start()
+    assert died.wait(TIMEOUT)
+
     echo_id = manager.submit("echo", {})
 
     assert hooks.wait_done(echo_id).status == JobStatus.SUCCEEDED
@@ -705,6 +732,23 @@ def test_serve_runs_until_shutdown(make_manager, hooks):
     manager.shutdown("done")
     thread.join(TIMEOUT)
     assert not thread.is_alive()
+
+
+def test_serve_runs_the_loop_out_of_the_calling_thread(mocker, make_manager, store):
+    """Else a signal handler of the caller could wait for a lock the loop holds"""
+    loop_threads = []
+    mocker.patch.object(
+        store,
+        "pending_cancels",
+        side_effect=lambda: loop_threads.append(threading.current_thread()) or [],
+    )
+    manager = make_manager()
+    thread = threading.Thread(target=manager.serve, daemon=True)
+    thread.start()
+
+    _wait_for(lambda: loop_threads)
+
+    assert thread not in loop_threads
 
 
 # Event bus

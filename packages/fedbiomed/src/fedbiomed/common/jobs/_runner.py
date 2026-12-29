@@ -78,11 +78,7 @@ class JobRunner:
         self._wrap = wrap or (lambda job: nullcontext())
 
     def execute(self, job: dict, token: CancelToken) -> JobOutcome:
-        """Runs a `RUNNING` job, then ends it.
-
-        A `BaseException` that is not an `Exception` ends the job `INTERRUPTED` and
-        is re-raised.
-        """
+        """Runs a `RUNNING` job, then ends it: `CANCELLED`, else `FAILED` if it raised."""
         job_id = job["job_id"]
         instance = None
         result = error = None
@@ -104,8 +100,8 @@ class JobRunner:
         except Exception as e:
             raised, error = True, str(e) or type(e).__name__
         except BaseException as e:
-            self._finish(job, JobStatus.INTERRUPTED, error=f"Interrupted: {e!r}")
-            raise
+            # e.g. `sys.exit()` in a training plan: ends the job, not the worker
+            raised, error = True, repr(e)
 
         stored = None
         if token.is_cancelled():

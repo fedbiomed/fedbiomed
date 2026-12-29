@@ -7,8 +7,6 @@ from types import SimpleNamespace
 
 import psutil
 import pytest
-from sqlalchemy import select
-
 from fedbiomed.common.db import get_database
 from fedbiomed.common.exceptions import FedbiomedError
 from fedbiomed.node.db_entries import NodeConnectionStateEntry, NodeProcessStateEntry
@@ -24,6 +22,7 @@ from fedbiomed.transport.client import (
     ClientStatus,
     ResearcherCredentials,
 )
+from sqlalchemy import select
 
 State = NodeProcessManager.State
 NODE_ID = "node-1"
@@ -810,6 +809,11 @@ def test_signal_stops_the_node_and_tells_the_researcher(
         handler(signal.SIGTERM, None)
 
     assert exit_info.value.code == signal.SIGTERM
+    # A second signal does not interrupt the cleanup
+    assert node_process.signal_handlers == {
+        signal.SIGTERM: signal.SIG_IGN,
+        signal.SIGINT: signal.SIG_IGN,
+    }
     node_process.node.stop_jobs.assert_called_once_with("node stopped")
     assert node_process.node.send_error.called is connected
     state = NodeConnectionStateManager(node_process.config).get_connection_state()
