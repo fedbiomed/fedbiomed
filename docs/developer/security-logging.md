@@ -32,6 +32,7 @@ A security event is any action that should be auditable, such as:
 - Information regarding training/round. Info on each training step, dataset split...
 - CRUD operations on certificates.
 - CRUD operations on config files.
+- Migration of the TinyDB files to the component's database. The `database_migration` operation includes `database` (path) and `sources` (paths of these files).
 - Optional: Info regarding secagg operations.
 
 ### Mutual authentication and certificate events

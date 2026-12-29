@@ -326,9 +326,6 @@ def test_node_component_writes_migrated_config(tmp_path, monkeypatch):
 def test_loaded_config_names_the_sqlite_database(tmp_path, monkeypatch, config_class):
     """A TinyDB file is migrated and renamed on load, and the config file corrected."""
     monkeypatch.setattr(Config, "vars", dict(Config.vars))
-    # The script of the checkout, not the one installed with the package
-    share_dir = "fedbiomed.common.utils._tinydb_migration.SHARE_DIR"
-    monkeypatch.setattr(share_dir, Path(__file__).resolve().parents[3])
     (tmp_path / "etc").mkdir()
     older = config_class(root=str(tmp_path))
     sqlite = older.get("default", "db")

@@ -2,32 +2,27 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # TODO: remove the TinyDB migration before v7.0
+# This file, and the places marked with the same line: `common/config.py`, which runs
+# it, and the test in `tests/test_config.py`
 
-"""Copies the TinyDB databases of Fed-BioMed v6.5 and before into SQLite.
+"""Migration of the TinyDB databases of Fed-BioMed v6.5 and before to SQLite.
 
-Run by a component that finds its TinyDB files, before it opens its database.
-Best effort: a row that cannot be migrated is skipped and reported. The TinyDB
-files are only read, and an existing SQLite file is never changed.
-
-The SQLite file is the database named in the component's configuration.
-
-Usage: python tinydb_to_sqlite.py CONFIG_FILE TINYDB_FILE [TINYDB_FILE ...]
+Kept out of the package's code: a component loads this file and calls
+`migrate_tinydb` each time it loads an existing configuration.
 """
 
-import argparse
 import base64
 import dataclasses
 import json
 import os
 import sqlite3
-import sys
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Callable
 
-from fedbiomed.common.constants import ErrorNumbers
+from fedbiomed.common.constants import VAR_FOLDER_NAME, ErrorNumbers
 from fedbiomed.common.db import DatabaseEntry, get_database, utc_iso
 from fedbiomed.common.db_entries import CertificateEntry, SecaggEntry
 from fedbiomed.common.exceptions import FedbiomedError
@@ -43,8 +38,101 @@ from fedbiomed.node.db_entries import (
     NodeStateEntry,
     TrainingPlanEntry,
 )
+from fedbiomed.node.training_plan_security_manager import TrainingPlanSecurityManager
 from sqlalchemy import func, inspect, select
 from sqlalchemy.exc import SQLAlchemyError
+
+
+def migrate_tinydb(config_path: str) -> None:
+    """Migrates a component from its databases of Fed-BioMed v6.5 and before, once.
+
+    Afterwards the configuration file names the SQLite database. Must run before
+    anything reads the database path or opens the database, which creates it.
+
+    Args:
+        config_path: Path of the component's configuration file.
+
+    Raises:
+        FedbiomedError: If the migration fails.
+    """
+    config = get_component_config(config_path)
+    component = config["default"]
+    # The configuration may name either file: what is migrated is what exists
+    db = Path(component["db"]).with_suffix(".sqlite")
+    database = Path(os.path.abspath(Path(config_path).parent / db))
+    # The component's own database and, on a node, the one of its GUI
+    candidates = [
+        database.with_suffix(".json"),
+        Path(config_path).parents[1]
+        / VAR_FOLDER_NAME
+        / f"gui_db_{component['id']}.json",
+    ]
+    sources = [path for path in candidates if path.is_file()]
+
+    migrated = False
+    if sources and database.is_file():
+        with closing(sqlite3.connect(database)) as connection:
+            # Set on the databases created by the migration
+            (migrated,) = connection.execute("PRAGMA user_version").fetchone()
+
+    if sources and not migrated:
+        names = ", ".join(map(str, sources))
+        audit = {
+            "operation": "database_migration",
+            "component_id": component["id"],
+            "sources": [str(path) for path in sources],
+            "database": str(database),
+        }
+        try:
+            report = _create_database(database, sources)
+        except Exception as e:
+            logger.security_event(status="failure", **audit)
+            raise FedbiomedError(
+                f"{ErrorNumbers.FB634.value}: Cannot migrate {names}: {e}"
+            ) from e
+        logger.security_event(status="success", **audit)
+        # A warning, to show at the default log level
+        logger.warning(
+            f"Migration successful: {names} migrated into {database}\n\n{report}"
+        )
+        for source in sources:
+            old = source.with_name(f"OLD_{source.name}")
+            if old.exists():
+                logger.warning(f"{source} not renamed: {old.name} already exists")
+            else:
+                source.rename(old)
+                logger.warning(f"Old database {source} renamed to {old.name}")
+
+    # Last, once all succeeded: a failed migration leaves the file as it was
+    if component["db"] != str(db):
+        component["db"] = str(db)
+        with open(config_path, "w", encoding="UTF-8") as file:
+            config.write(file)
+
+
+def _create_database(database: Path, sources: list[Path]) -> str:
+    """Creates the SQLite `database` from the TinyDB files, and returns the report."""
+    tables = {}
+    for source in sources:
+        for table, rows in TinyDBMigration.read_tinydb(source).items():
+            tables.setdefault(table, []).extend(rows)
+
+    # Built aside, so that an interrupted migration leaves no database behind
+    with TemporaryDirectory(dir=database.parent) as folder:
+        building = os.path.join(folder, database.name)
+        migration = TinyDBMigration(building)
+        migration.migrate(tables)
+        migration.close()
+        with closing(sqlite3.connect(building)) as connection:
+            connection.execute("PRAGMA user_version = 1")
+        if database.exists():
+            raise FedbiomedError(
+                f"{ErrorNumbers.FB634.value}: {database} already exists. If another "
+                "process of this component just started, try again. Otherwise, move "
+                "it away to migrate the old databases."
+            )
+        os.replace(building, database)
+    return migration.format_report()
 
 
 @dataclasses.dataclass
@@ -89,6 +177,12 @@ class TinyDBMigration:
         """Migration into the SQLite database of the component at `db_path`."""
         self._database = get_database(db_path)
         self.report: dict[str, TableReport] = {}
+
+    def close(self) -> None:
+        """Closes the database, whose file can then be moved."""
+        with self._database.transaction() as session:
+            engine = session.get_bind()
+        engine.dispose()
 
     @staticmethod
     def read_tinydb(path: str) -> dict[str, list[Any]]:
@@ -145,6 +239,7 @@ class TinyDBMigration:
         self._copy(tables, "Dlps", DlpEntry)
         dataset_ids = self._copy(tables, "Datasets", DatasetEntry)
         self._migrate_dynamic_datasets(tables, dataset_ids)
+        self._drop_default_plans(tables)
         self._copy(tables, "TrainingPlans", TrainingPlanEntry, self._training_plan)
         self._copy(tables, "ChannelManager", ChannelEntry, self._channel)
         self._copy(tables, "Node_states", NodeStateEntry, self._node_state)
@@ -248,7 +343,7 @@ class TinyDBMigration:
         """Writes `row` of `table` as a `model` row; skips and reports it on failure."""
         try:
             values = convert(dict(row)) if convert else row
-        except (TypeError, ValueError) as e:
+        except (FedbiomedError, TypeError, ValueError) as e:
             self._skip(table, model, row, f"invalid value: {e}")
             return False
 
@@ -277,9 +372,26 @@ class TinyDBMigration:
         """A block is stored as its serialized form, which the TinyDB row is."""
         return {"dlb_id": row.get("dlb_id"), "content": row}
 
+    def _drop_default_plans(self, tables: dict[str, list[Any]]) -> None:
+        """Leaves out the default training plans, which nodes no longer provide."""
+        plans = tables.get("TrainingPlans", [])
+        kept = [
+            row
+            for row in plans
+            if not isinstance(row, dict) or row.get("training_plan_type") != "default"
+        ]
+        if dropped := len(plans) - len(kept):
+            tables["TrainingPlans"] = kept
+            self.report["TrainingPlans"] = TableReport(
+                read=dropped,
+                note=f"{dropped} default training plans not migrated: "
+                "no longer provided",
+            )
+
     @classmethod
     def _training_plan(cls, row: dict) -> dict:
-        """Training plan dates from local time to UTC; unknown formats kept."""
+        """Dates from local time to UTC, unknown formats kept, and hash of the
+        algorithm in use: the approval status holds for the same source code."""
         for date in ("date_registered", "date_last_action") & row.keys():
             try:
                 row[date] = utc_iso(
@@ -287,6 +399,12 @@ class TinyDBMigration:
                 )
             except (TypeError, ValueError):
                 pass
+        manager = TrainingPlanSecurityManager
+        if row.get("algorithm") != manager._HASHING_ALGORITHM:
+            # The class stands for an instance, which would need a node
+            row["hash"], row["algorithm"], _ = manager._create_hash(
+                manager, row.get("training_plan"), from_string=True
+            )
         return row
 
     @staticmethod
@@ -376,81 +494,3 @@ class TinyDBMigration:
                 read=len(current),
                 note="not migrated: same state as the newest history row",
             )
-
-
-def main() -> None:
-    """Migrates the TinyDB files given on the command line and logs the report."""
-    parser = argparse.ArgumentParser(
-        description="Copies the TinyDB databases of a component into SQLite."
-    )
-    parser.add_argument(
-        "config",
-        help="Configuration file of the component, which names the database to create",
-    )
-    parser.add_argument(
-        "sources",
-        nargs="+",
-        help="TinyDB files of the component: its own and, on a node, its GUI's",
-    )
-    args = parser.parse_args()
-
-    tables = {}
-    try:
-        db = get_component_config(args.config)["default"]["db"]
-        # The configuration may still name the TinyDB file
-        database = os.path.abspath(
-            Path(args.config).parent / Path(db).with_suffix(".sqlite")
-        )
-        # A warning, to show at the default log level
-        logger.warning(
-            f"The database path is the one in the configuration file {args.config}: "
-            f"{database}"
-        )
-
-        # The migration runs once, into a database that does not exist yet
-        if os.path.exists(database):
-            with closing(sqlite3.connect(database)) as connection:
-                (migrated,) = connection.execute("PRAGMA user_version").fetchone()
-            if migrated:
-                raise FedbiomedError(
-                    f"{ErrorNumbers.FB634.value}: {database} already exists: the "
-                    "migration was already done, and runs only once. Nothing was "
-                    "changed."
-                )
-            raise FedbiomedError(
-                f"{ErrorNumbers.FB634.value}: {database} already exists and does "
-                "not come from a migration. Move it away to migrate the old "
-                "databases. Nothing was changed."
-            )
-
-        for source in args.sources:
-            for table, rows in TinyDBMigration.read_tinydb(source).items():
-                tables.setdefault(table, []).extend(rows)
-
-        # Built aside, so that an interrupted migration leaves no database behind
-        with TemporaryDirectory(dir=os.path.dirname(database)) as folder:
-            building = os.path.join(folder, "db.sqlite")
-            migration = TinyDBMigration(building)
-            migration.migrate(tables)
-            # Marks the database as migrated, for the component to check
-            with closing(sqlite3.connect(building)) as connection:
-                connection.execute("PRAGMA user_version = 1")
-            # Another process may have created it in the meantime
-            if os.path.exists(database):
-                raise FedbiomedError(
-                    f"{ErrorNumbers.FB634.value}: {database} was created by "
-                    "another process during the migration. Nothing was changed."
-                )
-            os.replace(building, database)
-    except FedbiomedError as e:
-        sys.exit(str(e))
-    # A warning, for the skipped rows to show at the default log level
-    logger.warning(
-        f"Migration successful: {', '.join(args.sources)} migrated into "
-        f"{database}. The old files were not changed and are no longer used.\n\n"
-        f"{migration.format_report()}"
-    )
-
-
-if __name__ == "__main__":
-    main()

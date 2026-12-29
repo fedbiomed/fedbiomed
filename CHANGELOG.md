@@ -1,5 +1,9 @@
 # Fed-BioMed changelog
 
+## Next release
+
+- Store the node, GUI and researcher data in a SQLite database. The TinyDB files of v6.5 and before are migrated automatically, then kept with the prefix `OLD_`. See [Database 1.0](./docs/user-guide/deployment/versions.md#database-10).
+
 ## 2026-11-26 version 6.5.1
 
 - Security fix (GHSA-86g6-36qm-vx82): the Node GUI in the `fedbiomed/node` Docker image no longer listens on all network interfaces. It listens on the container's own Docker-network address by default, so it stays reachable through published ports but not through other interfaces such as a VPN interface. The address can be changed with the `FBM_GUI_HOST` environment variable. See [Node GUI](./docs/user-guide/deployment/docker.md#node-gui).

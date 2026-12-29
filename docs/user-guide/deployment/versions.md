@@ -30,6 +30,24 @@ is equivalent to a major change.
     In case of version mismatch, the only solution is to upgrade the software to have the same version on researcher
     and all nodes.
 
+## Component database
+
+Each node and researcher keeps its data in one SQLite file.
+
+### Database 1.0
+
+First version of the SQLite database, for nodes and researchers.
+
+The TinyDB files (`.json`) of Fed-BioMed v6.5 and before are migrated automatically, once, the first time the component
+is used:
+
+- the component's database and, on a node, the one of its GUI are copied into one `.sqlite` file, which `etc/config.ini`
+  then names
+- the old files are no longer used and get the prefix `OLD_`. They hold the same secrets as the database: protect them
+- the log shows how many rows were migrated, and which ones were skipped and why
+
+If the migration fails, the old files are left unchanged, the error gives the reason, and the component does not start.
+
 ## Upgrading an existing deployment
 
 When upgrading from 6.4.1 to a release with mutual authentication, complete these
