@@ -28,7 +28,7 @@ Write tests; don't fix product code unless asked, report it. Ask before running 
    - Config → `__node_config_version__` / `__researcher_config_version__` + `migrate()`.
    - Breakpoints → `__breakpoints_version__`. Node state → `__node_state_version__`.
    - Secagg/n2n DB element → `__secagg_element_version__` / `__n2n_channel_element_version__`.
-   - Other DB fields: no constant; flag for a decision.
+   - DB tables (`*Entry` models) → revision in `{node,researcher}/migrations/versions/`, none in a hotfix (`docs/developer/database-migrations.md`); run `packages/node-api/tests/test_database_schema.py`.
    - Release → `fedbiomed/__init__.py` + pins (`release-version-check.yml`).
 
    On a bump, test both: old major rejected, old minor loads.

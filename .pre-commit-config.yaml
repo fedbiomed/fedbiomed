@@ -23,3 +23,13 @@ repos:
         additional_dependencies:
           - tomli
         stages: [manual]
+
+  - repo: local
+    hooks:
+      - id: database-revision-check
+        name: Check that the database revisions match the models
+        entry: pdm run python -m pytest -q packages/node-api/tests/test_database_schema.py
+        language: system
+        pass_filenames: false
+        # Models, what their tables are built from, and revisions
+        files: (/db_entries\.py|common/jobs/_entry\.py|common/(constants|db|db_migrations)\.py|src/fedbiomed/\w+/migrations/.*)$
