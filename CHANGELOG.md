@@ -2,7 +2,7 @@
 
 ## Next release
 
-- Store the node, GUI and researcher data in a SQLite database. The TinyDB files of v6.5 and before are migrated automatically, then kept with the prefix `OLD_`. See [Database 1.0](./docs/user-guide/deployment/versions.md#database-10).
+- Store the node, GUI and researcher data in a SQLite database. The TinyDB files of v6.5 and before are migrated automatically, then kept with the prefix `OLD_`. Stop the components before upgrading, and upgrade nodes that have used the GUI with `fedbiomed[gui]` or `fedbiomed[node-api]`. See [Database 1.0](./docs/user-guide/deployment/versions.md#database-10).
 
 ## 2026-11-26 version 6.5.1
 

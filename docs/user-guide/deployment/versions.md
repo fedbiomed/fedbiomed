@@ -38,6 +38,16 @@ Each node and researcher keeps its data in one SQLite file.
 
 First version of the SQLite database, for nodes and researchers.
 
+Before upgrading from Fed-BioMed v6.5 or before:
+
+- **Stop the component**: the node, its GUI, and any researcher notebook, with the version that started them (for a node,
+  `fedbiomed node stop`). If one is still running, the migration stops with an error giving its PID: stop it with
+  `kill <PID>`, then try again. Processes in another container or on another machine are not detected.
+- **On nodes that have used the GUI**, also install the `fedbiomed-node-api` package, even if the GUI is no longer used,
+  because its accounts are migrated too: `pip install --upgrade "fedbiomed[gui]"`, or `"fedbiomed[node-api]"` without the
+  interface. Otherwise every command stops with an error and nothing is changed: install the package and run the command
+  again. The node Docker image already includes it.
+
 The TinyDB files (`.json`) of Fed-BioMed v6.5 and before are migrated automatically, once, the first time the component
 is used:
 
@@ -46,7 +56,10 @@ is used:
 - the old files are no longer used and get the prefix `OLD_`. They hold the same secrets as the database: protect them
 - the log shows how many rows were migrated, and which ones were skipped and why
 
-If the migration fails, the old files are left unchanged, the error gives the reason, and the component does not start.
+A dataset whose data loading plan had been deleted is migrated without it, and the log names it: check it before training.
+
+If the migration fails or is interrupted, the component goes back to its old files, and the next command tries again.
+After a forced kill (`kill -9`) or a power cut, the next command first cleans up what was left.
 
 ## Upgrading an existing deployment
 

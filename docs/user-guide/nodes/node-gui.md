@@ -10,6 +10,11 @@ Node GUI dependencies are not installed by default with the standard Fed-BioMed 
 pip install fedbiomed[gui]
 ```
 
+!!! info "Upgrading from v6.5 or before"
+    Upgrade the GUI together with Fed-BioMed: `pip install --upgrade "fedbiomed[gui]"`. A node that has used the GUI
+    needs it to migrate its accounts, and cannot run any command without it. Stop the node and its GUI first. See
+    [Database 1.0](../deployment/versions.md#database-10).
+
 
 ## Starting Node GUI
 
