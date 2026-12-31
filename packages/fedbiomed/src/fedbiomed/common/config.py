@@ -18,6 +18,7 @@ from fedbiomed.common.constants import (
     VAR_FOLDER_NAME,
     ErrorNumbers,
 )
+from fedbiomed.common.db_migrations import upgrade_database
 from fedbiomed.common.exceptions import FedbiomedConfigurationError
 from fedbiomed.common.logger import SYSLOG_FACILITY_MAP, logger
 from fedbiomed.common.utils import (
@@ -334,6 +335,9 @@ class Config(metaclass=ABCMeta):
             )
 
         self._update_vars()
+        # Here, as every process of a component loads its configuration before opening
+        # its database
+        upgrade_database(self.getpath("default", "db"), self.COMPONENT_TYPE)
 
     # TODO: remove the TinyDB migration before v7.0
     def _migrate_tinydb(self) -> None:
@@ -434,7 +438,6 @@ class Component:
             create_fedbiomed_setup_folders(root)
             with open(os.path.join(root, ".fedbiomed"), "w", encoding="UTF-8") as file_:
                 file_.write(self.config_cls.COMPONENT_TYPE)
-            config.generate()
             config.write()
         else:
             config.read()

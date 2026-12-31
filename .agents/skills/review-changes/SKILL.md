@@ -29,7 +29,8 @@ already in context. Don't repeat its rules in the report; cite them.
    - *Version bumps* (`common/constants.py`): message or proto format →
      `__messaging_protocol_version__` + `scripts/protoc.py`; breakpoints →
      `__breakpoints_version__`; config → `__*_config_version__` + `Config.migrate()`;
-     node state, secagg or n2n element formats → their constants. For the full check of
+     node state, secagg or n2n element formats → their constants; `*Entry` models → database
+     revision, none in a hotfix (`docs/developer/database-migrations.md`). For the full check of
      version bumps and of researcher ↔ node ↔ GUI dependency chains, follow steps 3–4 of the
      `test-changes` skill.
    - *Definition of done* from AGENTS.md. Also check the commits: no WIP or micro-commits.

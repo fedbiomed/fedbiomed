@@ -6,6 +6,7 @@ from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms
+from fedbiomed.common.db_migrations import upgrade_database
 from fedbiomed.common.exceptions import FedbiomedNodeToNodeError
 from fedbiomed.common.message import (
     ChannelSetupReply,
@@ -43,10 +44,11 @@ def nodes(grpc_clients, tmp_path):
 
     A request to any other node gets no answer.
     """
-    channels = {
-        node_id: OverlayChannel(node_id, str(tmp_path / f"{node_id}.sqlite"), grpc)
-        for node_id, grpc in grpc_clients.items()
-    }
+    channels = {}
+    for node_id, grpc in grpc_clients.items():
+        db_path = str(tmp_path / f"{node_id}.sqlite")
+        upgrade_database(db_path, "NODE")
+        channels[node_id] = OverlayChannel(node_id, db_path, grpc)
 
     def send(overlay_msg):
         async def answer(peer):

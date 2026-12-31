@@ -6,6 +6,8 @@ The [semantics of the versions](https://semver.org/) are as follows:
 - different **major** version: incompatibility that results in halting the execution immediately
 - different **minor** or **micro** version: backward compatibility, provide a warning message if versions are different
 
+The database of a component follows its own rules: see [Component database](#component-database).
+
 This page tracks the version changes for each component, to provide further information when incompatibilities are
 detected.
 
@@ -32,7 +34,36 @@ is equivalent to a major change.
 
 ## Component database
 
-Each node and researcher keeps its data in one SQLite file.
+Each node and researcher keeps its data in one SQLite file, which records its own version. Nodes and researchers have
+separate version numbers.
+
+**Stop the component before installing another Fed-BioMed release.** For a node, stop its GUI too. Otherwise the
+database is upgraded while they still run the previous release, which may then fail.
+
+After the installation, the first use of the component, even a command such as `dataset list`, upgrades an older
+database **without asking for confirmation**. The log then gives the path of a copy of the previous version.
+
+- A **minor** version keeps all the stored information.
+- A **major** version may remove or convert some of it: read the release notes before installing it.
+
+If an upgrade fails, the database is left unchanged, the error gives the reason, and the component does not start.
+
+A component does not start either with a database newer than the installed release. Install the release that last used
+it, or [go back](#going-back-to-the-previous-version).
+
+### Going back to the previous version
+
+Before an upgrade, the database is copied next to the original, as `<database>.sqlite.v<version>.bak`. Only the copy of
+the latest upgrade is kept.
+
+1. Stop the component. For a node, stop its GUI too.
+2. Replace the `.sqlite` file with the copy.
+3. Install the previous Fed-BioMed release.
+
+Everything saved since the upgrade is lost.
+
+!!! warning "Protect the copy"
+    It holds the same secrets as the database, such as keys and password hashes.
 
 ### Database 1.0
 

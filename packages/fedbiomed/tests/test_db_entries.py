@@ -17,27 +17,13 @@ from sqlalchemy import delete, inspect, select
 
 
 @pytest.fixture
-def db_path(tmp_path):
-    return str(tmp_path / "node.sqlite")
+def db_path(node_db_path):
+    return node_db_path
 
 
 @pytest.fixture
 def database(db_path):
-    database = get_database(db_path)
-    database.create_tables(
-        [
-            DatasetEntry,
-            DynamicDatasetEntry,
-            DlpEntry,
-            DlbEntry,
-            ChannelEntry,
-            NodeStateEntry,
-            NodeProcessStateEntry,
-            NodeConnectionStateEntry,
-            TrainingPlanEntry,
-        ]
-    )
-    return database
+    return get_database(db_path)
 
 
 def _dataset(**kwargs):

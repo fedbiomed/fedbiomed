@@ -4,12 +4,11 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import ForeignKey
-from sqlalchemy.orm import Mapped, mapped_column
-
 from fedbiomed.common.db import DatabaseEntry, get_database, utc_iso
 from fedbiomed.common.exceptions import FedbiomedError, FedbiomedTaskQueueError
 from fedbiomed.common.jobs import JobEntry, JobStatus, JobStore
+from sqlalchemy import ForeignKey
+from sqlalchemy.orm import Mapped, mapped_column
 
 
 @pytest.fixture
@@ -321,7 +320,7 @@ def test_purge_removes_old_ended_jobs_with_their_data(store, node_db_path):
     active = store.create("C")["job_id"]
 
     database = get_database(node_db_path)
-    database.create_tables([_SideEntry])
+    _SideEntry.__table__.create(database._engine)
     with database.transaction() as session:
         session.add(_SideEntry(job_id=old))
     store.add_events([{"job_id": old, "topic": "job.status"}])

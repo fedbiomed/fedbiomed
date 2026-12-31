@@ -1,4 +1,6 @@
 import configparser
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -33,7 +35,7 @@ def DummyConfig():
 
     class _DummyConfig(Config):
         _CONFIG_VERSION = Version("1.0")
-        COMPONENT_TYPE = "DUMMY"
+        COMPONENT_TYPE = "NODE"
 
         def add_parameters(self):
             self._cfg["dummy"] = {"x": "y"}
@@ -206,7 +208,11 @@ def config_env(tmp_path):
 @pytest.fixture()
 def concrete_config(config_env):
     """Makes the abstract Config instantiable; yields the config root."""
-    with patch.multiple("fedbiomed.common.config.Config", __abstractmethods__=set()):
+    with patch.multiple(
+        "fedbiomed.common.config.Config",
+        __abstractmethods__=set(),
+        COMPONENT_TYPE="NODE",
+    ):
         yield config_env
 
 
@@ -321,6 +327,39 @@ def test_node_component_writes_migrated_config(tmp_path, monkeypatch):
         assert not written.has_option("security", key)
 
 
+def _tables(config):
+    with closing(sqlite3.connect(config.getpath("default", "db"))) as connection:
+        rows = connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        return {name for (name,) in rows}
+
+
+def test_new_component_has_its_database(tmp_path, monkeypatch):
+    """Only the one its configuration names."""
+    monkeypatch.setattr(Config, "vars", dict(Config.vars))
+    config = NodeComponent().initiate(str(tmp_path / "node"))
+
+    database = Path(config.getpath("default", "db"))
+    assert list(database.parent.glob("*.sqlite")) == [database]
+    # Those of the GUI included
+    assert {"Certificates", "Datasets", "Users"} <= _tables(config)
+
+
+@pytest.mark.parametrize("config_class", [NodeConfig, ResearcherConfig])
+def test_loading_a_configuration_prepares_the_database(
+    tmp_path, monkeypatch, config_class
+):
+    """Every process of a component does it before opening its database."""
+    monkeypatch.setattr(Config, "vars", dict(Config.vars))
+    (tmp_path / "etc").mkdir()
+    config_class(root=str(tmp_path)).write()
+
+    config = config_class(root=str(tmp_path))
+
+    tables = _tables(config)
+    assert {"Certificates", "SecaggElements", "alembic_version"} <= tables
+    assert ("Datasets" in tables) == (config_class is NodeConfig)
+
+
 # TODO: remove the TinyDB migration before v7.0
 @pytest.mark.parametrize("config_class", [NodeConfig, ResearcherConfig])
 def test_loaded_config_names_the_sqlite_database(tmp_path, monkeypatch, config_class):
@@ -329,6 +368,7 @@ def test_loaded_config_names_the_sqlite_database(tmp_path, monkeypatch, config_c
     (tmp_path / "etc").mkdir()
     older = config_class(root=str(tmp_path))
     sqlite = older.get("default", "db")
+    Path(older.getpath("default", "db")).unlink()
     older.set("default", "db", sqlite.replace(".sqlite", ".json"))
     older.write()
     tinydb = Path(older.getpath("default", "db"))

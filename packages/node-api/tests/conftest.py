@@ -8,6 +8,7 @@ from unittest.mock import patch
 import pytest
 from cachelib import SimpleCache
 from fedbiomed.common.constants import NODE_DATA_FOLDER
+from fedbiomed.common.db_migrations import upgrade_database
 from fedbiomed.common.logger import logger
 from fedbiomed.node.config import NodeConfig, node_component
 from fedbiomed.node.db_entries import NodeProcessStateEntry
@@ -17,6 +18,14 @@ from fedbiomed_node_api import services as api_services
 from fedbiomed_node_api.config import Config
 from fedbiomed_node_api.db_entries import UserEntry
 from flask_jwt_extended import create_access_token, create_refresh_token
+
+
+@pytest.fixture
+def node_db_path(tmp_path):
+    """Path of the database of a node, with its tables."""
+    path = str(tmp_path / "node.sqlite")
+    upgrade_database(path, "NODE")
+    return path
 
 
 @pytest.fixture
@@ -55,6 +64,9 @@ def app_factory(tmp_path, mocker):
         node_config.getpath.side_effect = lambda section, key: str(
             root / "etc" / parser.get(section, key)
         )
+
+        # As loading the configuration does
+        upgrade_database(node_config.getpath("default", "db"), "NODE")
 
         def configure(config, _root):
             config.node_config = node_config

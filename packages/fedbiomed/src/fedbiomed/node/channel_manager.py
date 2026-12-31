@@ -20,17 +20,13 @@ class ChannelManager:
     Each public method runs in one transaction of the node's database.
     """
 
-    # Tables this manager owns; the only ones it reads or writes
-    MODELS = (ChannelEntry,)
-
     def __init__(self, db_path: str):
-        """Initialize with the node's database, creating the missing `MODELS` tables.
+        """Initialize with the node's database.
 
         Args:
             db_path: Path of the node's database file, as in its config.
         """
         self._database = get_database(db_path)
-        self._database.create_tables(self.MODELS)
 
     def list(self) -> List[str]:
         """Returns the `distant_node_id` of all known channels."""

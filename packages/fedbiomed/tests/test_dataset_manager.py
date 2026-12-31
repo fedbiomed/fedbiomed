@@ -50,8 +50,7 @@ class MinimalDLP:
 
 @pytest.fixture
 def db_path(node_db_path):
-    """Path of the node database, with the manager's tables."""
-    get_database(node_db_path).create_tables(dm_mod.DatasetManager.MODELS)
+    """Path of the node database."""
     return node_db_path
 
 

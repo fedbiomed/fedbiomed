@@ -6,11 +6,9 @@ from fedbiomed.common.exceptions import FedbiomedError
 from sqlalchemy import delete, select
 
 
-@pytest.fixture
-def database(tmp_path):
-    database = get_database(str(tmp_path / "component.sqlite"))
-    database.create_tables([CertificateEntry, SecaggEntry])
-    return database
+@pytest.fixture(params=["node_db_path", "researcher_db_path"])
+def database(request):
+    return get_database(request.getfixturevalue(request.param))
 
 
 def _certificate(**overrides):

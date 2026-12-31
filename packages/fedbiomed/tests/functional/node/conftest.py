@@ -7,6 +7,7 @@ the node replaced is its gRPC transport, by a `FakeResearcher`.
 from types import SimpleNamespace
 
 import pytest
+from fedbiomed.common.db_migrations import upgrade_database
 
 from functional.node.harness import gate
 from functional.node.harness.data import write_regression_csv
@@ -86,7 +87,9 @@ PEER_ID = "NODE_functional-peer"
 @pytest.fixture
 def peer(tmp_path, node, researcher):
     """A scripted remote node, reached through the researcher relay."""
-    fake = FakePeer(PEER_ID, str(tmp_path / "peer.db"), researcher)
+    db_path = str(tmp_path / "peer.db")
+    upgrade_database(db_path, "NODE")
+    fake = FakePeer(PEER_ID, db_path, researcher)
     yield fake
     fake.close()
 

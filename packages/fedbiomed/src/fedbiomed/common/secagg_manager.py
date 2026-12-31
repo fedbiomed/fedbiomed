@@ -22,17 +22,13 @@ from fedbiomed.common.utils import raise_for_version_compatibility
 class BaseSecaggManager(ABC):
     """Manage a component secagg element database"""
 
-    # Tables this manager owns; the only ones it reads or writes
-    MODELS = (SecaggEntry,)
-
     def __init__(self, db_path: str):
-        """Opens a component's database, creating the missing `MODELS` tables.
+        """Opens a component's database.
 
         Args:
             db_path: Path of the component's database file, as in its config.
         """
         self._database = get_database(db_path)
-        self._database.create_tables(self.MODELS)
 
     def _get_generic(self, secagg_id: str) -> Union[dict, None]:
         """Search for data entry with given `secagg_id`
