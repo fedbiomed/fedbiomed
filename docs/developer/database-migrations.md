@@ -13,7 +13,7 @@ The database version is `MAJOR.MINOR`. It covers all the tables of the file.
 
 ## Minor or major
 
-**A component applies both automatically, without asking the operator.** The difference is a rule for developers: a major version waits for a [major release](#which-release-can-contain-it), whose release notes announce it.
+**A component applies both automatically, without asking the operator.** The difference is what the release notes announce: a major version says what it removes or converts.
 
 Ask: **does this change keep everything the hospital stored, on every valid file?**
 
@@ -58,16 +58,9 @@ No one is there to answer. Choose a value that is safe for every file, or make t
 
 ## Which release can contain it
 
-| Fed-BioMed release | Minor database version | Major database version |
-| --- | --- | --- |
-| Major (`7.0.0`) | Yes | Yes |
-| Minor (`6.6.0`) | Yes | No |
-| Hotfix (`6.6.1`) | No | No |
+Any release except a hotfix (`6.6.1`), minor and major versions alike. A hotfix starts from `master`: its revision would conflict with those already on `develop`.
 
-- A change that needs a major version waits for the next major release. Until then, stop using the column or the table, and keep it in the model.
-- A hotfix starts from `master`: its revision would conflict with those already on `develop`.
-
-The CI checks this table on pull requests to `master`.
+The CI checks this on pull requests to `master`.
 
 ## What happens on a component
 
@@ -102,7 +95,7 @@ There is no downgrade: the operator [restores the copy](../user-guide/deployment
 1. Change the `*Entry` model.
     - Name a new table after what its rows are, plural and in `PascalCase`: `UserRequests`.
     - Name a `CheckConstraint` written as text `ck_<table>_<subject>`; other constraints are named automatically. SQLite changes most tables by rebuilding them, which loses an unnamed `CHECK`.
-    - Add a new module containing models to the lists in `fedbiomed/common/migrations/env.py` and `packages/node-api/tests/test_database_schema.py`. Otherwise Alembic ignores its tables, and using them fails with `no such table`.
+    - Add a new module containing models to `MODELS` in `fedbiomed/common/db_migrations.py`. Otherwise Alembic ignores its tables, and using them fails with `no such table`.
 2. Choose minor or major, and state the reason in the pull request.
 3. From the repository root, generate the revision with the next version as id. For the node, it is written in `fedbiomed/node/migrations/versions/`:
 
@@ -145,6 +138,5 @@ A unit test compares the resulting tables with the models, but not the rows: a r
 ## Review a revision
 
 - Is the choice of minor or major right?
-- Can the release that will contain it accept this version?
 - What happens to the existing rows, including those of the tables that refer to this one?
 - Does the test start from a file that contains rows?

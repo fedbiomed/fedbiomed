@@ -11,6 +11,7 @@ from pathlib import Path
 
 import fedbiomed.cli
 import fedbiomed.node
+import fedbiomed.researcher
 import pytest
 from alembic.script import ScriptDirectory
 from fedbiomed.common import db_migrations
@@ -48,6 +49,20 @@ def test_history_is_single(revisions):
         None,
         *(r.revision for r in revisions[:-1]),
     ]
+
+
+@pytest.mark.parametrize("package", [fedbiomed.node, fedbiomed.researcher])
+def test_each_version_is_in_one_file(package):
+    """Alembic would ignore one of two files with the same version."""
+    folder = Path(package.__file__).parent / "migrations" / "versions"
+    versions = [
+        ast.literal_eval(node.value)
+        for path in folder.glob("*.py")
+        for node in ast.parse(path.read_text()).body
+        if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "revision"
+    ]
+
+    assert versions and len(versions) == len(set(versions)), versions
 
 
 def test_revisions_do_not_import_the_models(revisions):
@@ -119,6 +134,15 @@ def events(monkeypatch):
     return written
 
 
+def _write_revision(version, down_revision):
+    """Adds a node revision to those of `add_revision`, out of its history."""
+    folder = Path(db_migrations.VERSION_LOCATIONS["NODE"])
+    (folder / f"{version}_other.py").write_text(
+        f"revision = {version!r}\ndown_revision = {down_revision!r}\n"
+        "def upgrade():\n    pass\n"
+    )
+
+
 def _execute(path, sql):
     with closing(sqlite3.connect(path)) as connection, connection:
         return connection.execute(sql).fetchall()
@@ -151,6 +175,13 @@ def test_new_database_is_created_at_the_latest_version(tmp_path, add_revision):
     assert _version(path) == "1.1"
     assert "extra" in _columns(path, "Jobs")
     assert _backups(path) == []
+
+
+def test_database_built_for_a_caller_writes_no_event(tmp_path, add_revision, events):
+    """The caller writes its own."""
+    upgrade_database(str(tmp_path / "new.sqlite"), "NODE", audit=False)
+
+    assert events == []
 
 
 def test_database_at_the_latest_version_is_left_alone(db_path, events):
@@ -237,11 +268,37 @@ def test_failed_upgrade_changes_nothing(db_path, add_revision, events, failing):
     add_revision("1.2", failing)
     before = _dump(db_path)
 
-    with pytest.raises(FedbiomedError, match="FB634.*version 1.2.*left unchanged"):
+    with pytest.raises(
+        FedbiomedError, match="FB634.*version 1.2.*left unchanged"
+    ) as error:
+        upgrade_database(db_path, "NODE")
+
+    assert str(error.value).count("FB634") == 1
+    assert _dump(db_path) == before
+    assert [event["status"] for event in events] == ["failure"]
+
+
+@pytest.mark.parametrize(
+    "version, down_revision, reason",
+    [
+        ("1.1", "1.0", "Revision 1.1 is present more than once"),
+        ("2.0", "1.0", "several latest versions: 1.1, 2.0"),
+    ],
+    ids=["same version", "several latest"],
+)
+def test_revisions_out_of_a_single_history_are_refused(
+    db_path, add_revision, events, version, down_revision, reason
+):
+    """As left by two pull requests that each added a version."""
+    add_revision("1.1", ADD_COLUMN)
+    _write_revision(version, down_revision)
+    before = _dump(db_path)
+
+    with pytest.raises(FedbiomedError, match=f"FB634.*{reason}"):
         upgrade_database(db_path, "NODE")
 
     assert _dump(db_path) == before
-    assert [event["status"] for event in events] == ["failure"]
+    assert events == []
 
 
 def test_upgrade_that_cannot_be_saved_changes_nothing(db_path, add_revision, events):

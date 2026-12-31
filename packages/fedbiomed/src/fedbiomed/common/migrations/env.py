@@ -14,17 +14,6 @@ from importlib import import_module
 from alembic import context
 from sqlalchemy import create_engine
 
-# Modules defining the tables of each type of component
-MODELS = {
-    "node": (
-        "fedbiomed.common.db_entries",
-        "fedbiomed.common.jobs",
-        "fedbiomed.node.db_entries",
-        "fedbiomed_node_api.db_entries",
-    ),
-    "researcher": ("fedbiomed.common.db_entries",),
-}
-
 connection = context.config.attributes.get("connection")
 
 if connection is not None:
@@ -35,9 +24,10 @@ else:
     # Imported here as only writing a revision compares the models: applying one
     # must not depend on them, nor on the optional node API package
     from fedbiomed.common.db import DatabaseEntry
+    from fedbiomed.common.db_migrations import MODELS
 
     # Importing a module registers its tables in the metadata
-    for module in MODELS[context.config.config_ini_section]:
+    for module in MODELS[context.config.config_ini_section.upper()]:
         import_module(module)
 
     database = context.get_x_argument(as_dictionary=True)["database"]

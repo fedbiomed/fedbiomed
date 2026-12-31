@@ -11,6 +11,7 @@ Each type of component has its own versions: the revisions in the
 import glob
 import os
 import sqlite3
+import warnings
 from contextlib import closing
 
 from alembic import command
@@ -31,9 +32,19 @@ VERSION_LOCATIONS = {
     "NODE": "fedbiomed.node:migrations/versions",
     "RESEARCHER": "fedbiomed.researcher:migrations/versions",
 }
+# Modules defining the tables of each type of component, compared with the revisions
+MODELS = {
+    "NODE": (
+        "fedbiomed.common.db_entries",
+        "fedbiomed.common.jobs",
+        "fedbiomed.node.db_entries",
+        "fedbiomed_node_api.db_entries",
+    ),
+    "RESEARCHER": ("fedbiomed.common.db_entries",),
+}
 
 
-def upgrade_database(db_path: str, component_type: str) -> None:
+def upgrade_database(db_path: str, component_type: str, *, audit: bool = True) -> None:
     """Brings the SQLite file at `db_path` to the latest version, creating it if needed.
 
     The file is left unchanged on error. Before an upgrade it is copied to
@@ -42,11 +53,14 @@ def upgrade_database(db_path: str, component_type: str) -> None:
     Args:
         db_path: Path of the SQLite file.
         component_type: Type of the component, `NODE` or `RESEARCHER`.
+        audit: Whether to write the `database_migration` security event. False for a
+            caller that writes its own.
 
     Raises:
         FedbiomedVersionError: If the file is newer than the software, or records no
             version.
-        FedbiomedError: If the upgrade fails.
+        FedbiomedError: If the revisions do not form a single history, or the upgrade
+            fails.
     """
     # Its transaction holds the write lock from the start: a process waiting for it
     # then finds the database already upgraded
@@ -54,7 +68,7 @@ def upgrade_database(db_path: str, component_type: str) -> None:
         config = _alembic_config(component_type, connection)
         revisions = ScriptDirectory.from_config(config)
         current = _recorded_version(connection, db_path)
-        latest = revisions.get_current_head()
+        latest = _latest_version(revisions, component_type)
         if current == latest:
             return
 
@@ -66,7 +80,7 @@ def upgrade_database(db_path: str, component_type: str) -> None:
                 "before its upgrade."
             )
 
-        audit = {
+        audit_event = {
             "operation": "database_migration",
             "database": db_path,
             "from_version": current,
@@ -76,21 +90,23 @@ def upgrade_database(db_path: str, component_type: str) -> None:
             backup = _back_up(db_path, current) if current else None
             command.upgrade(config, latest)
             if connection.exec_driver_sql("PRAGMA foreign_key_check").first():
-                raise FedbiomedError(
-                    f"{ErrorNumbers.FB634.value}: rows refer to missing rows"
-                )
+                raise sqlite3.IntegrityError("rows refer to missing rows")
             # Here rather than at the end of the block, to record its failure too
             connection.commit()
         except Exception as e:
-            logger.security_event(
-                status="failure", error_type=type(e).__name__, **audit
-            )
+            if audit:
+                logger.security_event(
+                    status="failure", error_type=type(e).__name__, **audit_event
+                )
+            # SQL errors already come as FB634 errors
+            reason = str(e).removeprefix(f"{ErrorNumbers.FB634.value}: ")
             raise FedbiomedError(
                 f"{ErrorNumbers.FB634.value}: Cannot bring {db_path} to version "
-                f"{latest}, it was left unchanged: {e}"
+                f"{latest}, it was left unchanged: {reason}"
             ) from e
 
-    logger.security_event(status="success", **audit)
+    if audit:
+        logger.security_event(status="success", **audit_event)
     if backup:
         _remove_other_backups(db_path, backup)
         # A warning, to show at the default log level
@@ -131,6 +147,30 @@ def _alembic_config(
     config.set_main_option("version_locations", VERSION_LOCATIONS[component_type])
     config.attributes["connection"] = connection
     return config
+
+
+def _latest_version(revisions: ScriptDirectory, component_type: str) -> str:
+    """Latest revision, provided the revisions form a single history."""
+    try:
+        with warnings.catch_warnings():
+            # Otherwise Alembic keeps one of the files and ignores the other
+            warnings.filterwarnings(
+                "error", message="Revision .* is present more than once"
+            )
+            heads = revisions.get_heads()
+    except UserWarning as e:
+        raise FedbiomedError(
+            f"{ErrorNumbers.FB634.value}: {e} in the {component_type} database "
+            "revisions. Give each revision its own version: see "
+            "docs/developer/database-migrations.md"
+        ) from e
+    if len(heads) != 1:
+        raise FedbiomedError(
+            f"{ErrorNumbers.FB634.value}: The {component_type} database revisions "
+            f"have several latest versions: {', '.join(sorted(heads))}. Each version "
+            "must follow the previous one: see docs/developer/database-migrations.md"
+        )
+    return heads[0]
 
 
 def _recorded_version(connection: Connection, db_path: str) -> str | None:

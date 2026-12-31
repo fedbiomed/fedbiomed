@@ -102,6 +102,7 @@ in a full run, check for shared state before changing code.
   Keep `with self._database.transaction()` blocks short: no dataset loading, training,
   network calls or user input inside them.
 - **Database tables:** a change to an `*Entry` model needs an Alembic revision: generate it, then check it as described in `docs/developer/database-migrations.md`. Never change the tables in a hotfix.
+- **Model modules:** a new module defining `*Entry` models goes in `MODELS` of `fedbiomed/common/db_migrations.py`, or Alembic and the schema test ignore its tables.
 - **Docstrings:** Google style. For a `tuple`/`list` return, describe each element in `Returns:` (one line per element, e.g. "As `y_true`, ..."). Use mkdocs `!!! info` admonitions and `[Class][module.path]` links where helpful.
 - Don't write long comments and long doc strings, be direct and concise. 
 - `TODO` and `FIXME` must reference an issue (`issue #1234`) before merging to `develop`.

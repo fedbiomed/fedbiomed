@@ -365,7 +365,8 @@ class TinyDBMigration:
             component_type: Type of the component, `NODE` or `RESEARCHER`.
             check_signals: Called before each row, raises to stop the migration.
         """
-        upgrade_database(db_path, component_type)
+        # Its own event names the final file, not this one built aside
+        upgrade_database(db_path, component_type, audit=False)
         self._database = get_database(db_path)
         self._check_signals = check_signals
         self.report: dict[str, TableReport] = {}

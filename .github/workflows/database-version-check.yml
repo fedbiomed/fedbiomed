@@ -56,22 +56,11 @@ jobs:
             echo "::error::Cannot determine the version of the release"
             exit 1
           fi
-          IFS=. read -r _ minor patch <<< "$release"
+          IFS=. read -r _ _ patch <<< "$release"
 
-          for file in $(changes A); do
-            version=$(sed -nE 's/^revision = "([0-9]+\.[0-9]+)".*/\1/p' "$file")
-            if [[ -z "$version" ]]; then
-              echo "::error file=$file::Cannot determine the database version"
-              exit 1
-            fi
-            if [[ "$patch" != 0 ]]; then
-              echo "::error file=$file::Hotfix $release can not contain a database version ($version)"
-              exit 1
-            fi
-            # 1.0 creates the first database: there is nothing to upgrade
-            if [[ "$version" == *.0 && "$version" != 1.0 && "$minor" != 0 ]]; then
-              echo "::error file=$file::Major database version $version needs a major release, not $release"
-              exit 1
-            fi
-            echo "Database version $version is allowed in release $release"
-          done
+          # A hotfix starts from master: its revision would conflict with those of develop
+          added=$(changes A)
+          if [[ "$patch" != 0 && -n "$added" ]]; then
+            echo "::error::Hotfix $release can not contain a database revision:" $added
+            exit 1
+          fi

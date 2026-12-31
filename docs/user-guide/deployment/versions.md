@@ -44,8 +44,7 @@ After the installation, the first use of the component, even a command such as `
 database **without asking for confirmation**. The log then gives the path of a copy of the previous version.
 
 - A **minor** version keeps all the stored information.
-- A **major** version may remove or convert some of it. It only comes with a major Fed-BioMed release: read the release
-  notes before installing it.
+- A **major** version may remove or convert some of it: read the release notes before installing it.
 
 If an upgrade fails, the database is left unchanged, the error gives the reason, and the component does not start.
 

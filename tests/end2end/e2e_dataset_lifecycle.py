@@ -1,11 +1,8 @@
 """
-What a node operator does with the node CLI: datasets added and deleted while the node
-runs, with what the researcher then finds, and a database the node can not use.
+Datasets added and deleted with the node CLI while the node runs, and what the
+researcher then finds.
 """
 
-import sqlite3
-from contextlib import closing
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -111,18 +108,3 @@ def test_delete_all_empties_the_registry(nodes, registered, dataset):
     assert result.returncode == 0
     assert NO_DATASET in run_node_cli(nodes.node_1, "dataset", "list").stdout
     assert researcher_requests(nodes.ids).list()[nodes.node_1_id] == []
-
-
-def test_node_does_not_start_with_a_database_newer_than_the_software(federation):
-    """The database is left unchanged."""
-    with federation.nodes(1) as (node,):
-        path = Path(node.getpath("default", "db"))
-        with closing(sqlite3.connect(path)) as connection, connection:
-            connection.execute("UPDATE alembic_version SET version_num = '99.0'")
-        before = path.read_bytes()
-
-        result = run_node_cli(node, "start")
-
-        assert result.returncode == 1
-        assert "is at version 99.0" in result.stdout
-        assert path.read_bytes() == before

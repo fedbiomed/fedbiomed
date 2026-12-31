@@ -4,19 +4,8 @@ from importlib import import_module
 
 import pytest
 from fedbiomed.common.db import DatabaseEntry
-from fedbiomed.common.db_migrations import upgrade_database
+from fedbiomed.common.db_migrations import MODELS, upgrade_database
 from sqlalchemy import create_engine, inspect
-
-# Modules defining the tables of each type of component
-MODELS = {
-    "NODE": (
-        "fedbiomed.common.db_entries",
-        "fedbiomed.common.jobs",
-        "fedbiomed.node.db_entries",
-        "fedbiomed_node_api.db_entries",
-    ),
-    "RESEARCHER": ("fedbiomed.common.db_entries",),
-}
 
 
 @pytest.fixture(params=MODELS)
