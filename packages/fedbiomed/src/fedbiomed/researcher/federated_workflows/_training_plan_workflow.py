@@ -535,22 +535,13 @@ class TrainingPlanWorkflow(FederatedWorkflow, ABC):
     def training_plan_approve(
         self, description: str = "no description provided"
     ) -> dict:
-        """Send a training plan and a ApprovalRequest message to node(s).
-
-        This is a simple redirect to the Requests.training_plan_approve() method.
-
-        If a list of node id(s) is provided, the message will be individually sent
-        to all nodes of the list.
-        If the node id(s) list is None (default), the message is broadcast to all nodes.
+        """Submit the training plan to the filtered federation nodes for review.
 
         Args:
-            description: Description for training plan approve request
+            description: Description for the node operators.
 
         Returns:
-            a dictionary of pairs (node_id: status), where status indicates to the researcher
-            that the training plan has been correctly downloaded on the node side.
-            Warning: status does not mean that the training plan is approved, only that it has been added
-            to the "approval queue" on the node side.
+            Submission replies indexed by node ID. Approval is a separate step.
         """
         job = TrainingPlanApproveJob(
             researcher_id=self._researcher_id,
