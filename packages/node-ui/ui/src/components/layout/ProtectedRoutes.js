@@ -6,11 +6,13 @@ import {autoLogin, decodeToken, getAccessToken, removeToken, setUser} from "../.
 import {useDispatch, useSelector, shallowEqual, connect} from "react-redux";
 import {EP_CONFIG_NODE_ENVIRON} from "../../constants";
 import {
+    EuiCollapsibleNav,
     EuiHeaderSectionItemButton,
     EuiAvatar,
     EuiHeader,
     EuiHeaderSectionItem,
     EuiHeaderSection,
+    EuiIcon,
       EuiFlexGroup,
       EuiFlexItem,
       EuiLink,
@@ -21,7 +23,6 @@ import {
 
 } from '@elastic/eui'
 import logo from "../../assets/img/fedbiomed-logo-small.png";
-import style from './ProtectedRoutes.module.css'
 
 const mapStateToProps = (state) => {
     return {
@@ -65,24 +66,46 @@ export const LoginProtected = connect(mapStateToProps, mapDispatchToProps)( (pro
     }, [props.user.is_auth])
 
 
+    // Docked beside the page on large screens, opened from the header on smaller ones
+    const [isNavOpen, setIsNavOpen] = React.useState(false)
+    const closeNav = () => setIsNavOpen(false)
+
     if(user) {
         return(
             <React.Fragment>
-                <EuiHeader position={'fixed'} className={style.header}>
+                <EuiHeader position={'fixed'}>
                     <EuiHeaderSection grow={false}>
+                        <EuiHeaderSectionItem>
+                            <EuiCollapsibleNav
+                                aria-label="Main menu"
+                                size={256}
+                                isDocked
+                                isOpen={isNavOpen}
+                                onClose={closeNav}
+                                button={
+                                    <EuiHeaderSectionItemButton
+                                        aria-label="Toggle main menu"
+                                        onClick={() => setIsNavOpen(!isNavOpen)}
+                                    >
+                                        <EuiIcon type="menu" size="m" />
+                                    </EuiHeaderSectionItemButton>
+                                }
+                            >
+                                <SideNav onNavigate={closeNav}/>
+                            </EuiCollapsibleNav>
+                        </EuiHeaderSectionItem>
                         <EuiHeaderSectionItem border="right">
                             <img alt="fedbiomed-logo" src={logo} style={{marginRight:10, width:30}}/>
                             Fed-BioMed
                         </EuiHeaderSectionItem>
                     </EuiHeaderSection>
                     <EuiHeaderSection >
-                        <HeaderUserMenu name={`${props.user.user_name} - ${props.user.user_surname}`}/>
+                        <EuiHeaderSectionItem>
+                            <HeaderUserMenu name={`${props.user.user_name} - ${props.user.user_surname}`}/>
+                        </EuiHeaderSectionItem>
                     </EuiHeaderSection>
                 </EuiHeader>
                 <div className="layout-wrapper">
-                    <div className="main-side-bar">
-                        <SideNav/>
-                    </div>
                     <div className="main-frame">
                         <div className="router-frame">
                             <div className="inner">
@@ -138,7 +161,6 @@ const HeaderUserMenu = (props) => {
       aria-haspopup="true"
       aria-label="Account menu"
       onClick={onMenuButtonClick}
-      className={style.headerButton}
     >
       <EuiAvatar name={props.name} size="m" />
     </EuiHeaderSectionItemButton>

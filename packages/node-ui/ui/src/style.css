@@ -22,8 +22,6 @@ code {
 
 
 body .App {
-  height: 100vh;
-  max-height: 100vh;
   position: relative;
   width: 100%;
   display: block;
@@ -51,38 +49,28 @@ hr {
 
 /* Main Layout START----------------------------------------------------------------------------------------*/
 
-.App .layout-wrapper {
-  position: relative;
-  display: flex;
+/* EUI marks the body when its header is fixed, but leaves the offset to the app.
+   48px is the height of an EuiHeader. */
+body.euiBody--headerIsFixed {
+  padding-top: 48px;
+}
+
+body.euiBody--headerIsFixed .euiCollapsibleNav {
+  top: 48px;
+  height: calc(100% - 48px);
+}
+
+.side-nav.euiListGroup {
+  padding: 16px 12px;
+}
+
+.side-nav .euiListGroupItem__button {
+  min-height: 44px;
+  padding: 0px 12px;
 }
 
 .App .main-frame {
-  width: calc(100vw - 250px);
-  background-color: transparent;
-  height: calc(100vh - 75px);
-  margin-top: 65px;
-  margin-left: 240px;
- 
-}
-
-.App .main-side-bar {
-  width: 240px;
-  position: fixed;
-  /* background-color: #003366; */
-  background-color: #fff;
-  height: 100vh;
-  max-height: calc(100vh - 60px);
-  margin-top: 60px;
-  box-shadow: 0px -14px 11px -7px  rgba(0,0,0,0.75);
-  -webkit-box-shadow: 0px -14px 11px -7px  rgba(0,0,0,0.75);
-  -moz-box-shadow: 0px -14px 11px -7px  rgba(0,0,0,0.75);
-}
-
-.App .main-frame .router-frame {
-  width: 100%;
-  height: calc(100vh - 10px);
-  max-height: calc(100vh - 75px);
-  padding-top: 10px;
+  padding: 16px 24px 24px;
 }
 
 .App .main-frame .router-frame .inner {
@@ -90,15 +78,33 @@ hr {
   display: flex;
   flex-flow: column;
   position: relative;
-  min-height: calc(100vh - 75px);
-  width: 90%;
+  min-height: calc(100vh - 88px);
+  width: 100%;
   margin: 0 auto;
   background: #fff;
   max-width: 1240px;
   border-radius: 5px;
   box-shadow: 0px 0px 20px -12px rgba(0,0,0,0.63);
-  -webkit-box-shadow: 0px 0px 20px -12px rgba(0,0,0,0.63);
-  -moz-box-shadow: 0px 0px 20px -12px rgba(0,0,0,0.63);
+}
+
+@media (max-width: 767px) {
+  .App .main-frame {
+    padding: 8px;
+  }
+
+  .App .main-frame .router-frame .inner {
+    padding: 12px 12px 0px 12px;
+    min-height: calc(100vh - 64px);
+  }
+
+  .row {
+    flex-wrap: wrap;
+  }
+
+  .row > .note,
+  .row > .form-control {
+    width: 100% !important;
+  }
 }
 
 .file-repository {
@@ -120,6 +126,7 @@ hr {
 .router-frame .inner .frame-content {
   flex: 1 1 auto;
   padding: 10px;
+  overflow-x: auto;
 }
 
 .router-frame .inner .frame-footer {
@@ -179,91 +186,6 @@ hr {
   text-align: center;
   }
 
-
-
-
-/* Side Bar Navigation -------------------------------------------------------------------------------*/
-
-.side-nav {
-  width: 100%;
-  height: fit-content;
-}
-
-.side-nav .brand {
-  height: 60px;
-  position: relative;
-  overflow: hidden;
-  display: flex;
-  width: 100%;
-  align-items: center;
-  background: var(--button-color);
-}
-
-.side-nav .brand img {
-  width: 40px;
-  margin: 10px;
-}
-
-.side-nav .brand h1 {
-  font-size: 16px;
-  color: #fff;
-}
-
-.side-nav  .nav-items {
-  overflow: hidden;
-}
-
-.side-nav  .nav-items .nav-item {
-  width: 100%;
-  text-align: left;
-  color: #333;
-  padding: 10px 0px 10px 0px;
-  margin-bottom:1px;
-  transition: all 0.3s ease-in-out;
-  border-bottom: 1px solid transparent;
-}
-
-.side-nav  .nav-items .nav-item a{
-
-  height: fit-content;
-  text-decoration: none;
-  color: #333;
-  height: fit-content;
-  display: block;
-  padding: 0px 5px 0px 15px;
-}
-
-.side-nav  .nav-items .nav-item .nav-item-inner{
-  display: table;
-  width: 100%
-}
-
-.side-nav  .nav-items .nav-item .nav-icon{
-  display: table-cell;
-  height: fit-content;
-  width:20px;
-  vertical-align: middle;
-}
-
-.side-nav  .nav-items .nav-item .nav-icon svg{
-  color: #fff;
-  fill : #333;
-}
-
-.side-nav  .nav-items .nav-item .nav-label{
-  display: table-cell;
-  height: inherit;
-  max-width: calc(100% - 20px);
-  vertical-align: middle;
-  padding: 10px 0px 10px 10px;
-  color: #333;
-}
-
-.side-nav  .nav-items .nav-item:hover, .side-nav  .nav-items .nav-item.active {
-  transform: translateX(15px);
-  border-bottom: 1px solid #333;
-  width: calc(100% - 15px);
-}
 
 
 

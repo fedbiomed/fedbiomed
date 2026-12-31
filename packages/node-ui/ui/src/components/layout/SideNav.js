@@ -1,61 +1,55 @@
+import { EuiListGroup, EuiListGroupItem } from '@elastic/eui';
+import { matchPath, useHref, useLinkClickHandler, useLocation } from "react-router-dom";
 
-import React from 'react';
-import NavItem from './NavItem';
-import {ReactComponent as DataIcon}  from '../../assets/img/database.svg'
-import {ReactComponent as FolderIcon}  from '../../assets/img/folder.svg'
-import {ReactComponent as HomeIcon}  from '../../assets/img/home.svg'
-import {ReactComponent as PlusIcon}  from '../../assets/img/plus.svg'
-import {ReactComponent as FileIcon}  from '../../assets/img/file.svg'
-import {ReactComponent as PlayIcon}  from '../../assets/img/play.svg'
-import {useLocation} from "react-router-dom";
+const ITEMS = [
+    { key: 'home', label: 'Home', path: '/', icon: 'home' },
+    { key: 'repository', label: 'List Data Files', path: '/repository/', icon: 'folderClosed' },
+    { key: 'training-plans', label: 'TrainingPlans/Models', path: '/training-plans/', icon: 'document' },
+    { key: 'datasets', label: 'Manage Datasets', path: '/datasets/', icon: 'database' },
+    { key: 'add-dataset', label: 'Add New Dataset', path: '/datasets/add-dataset/', icon: 'plusInCircle' },
+    { key: 'node-management', label: 'Node Management', path: '/node-management/', icon: 'node' },
+]
 
-
-const SideNav= (props) => {
-
-    
-    const items = React.useMemo( () => {
-        return [
-            { key: '1', label: 'Home', path: '/', icon: HomeIcon, action: null},
-            { key: '2', label: 'List Data Files', path: '/repository/', icon: FolderIcon, action: null},
-            { key: '3', label: 'TrainingPlans/Models', path: '/training-plans/', icon: FileIcon, action: null},
-            { key: '4', label: 'Manage Datasets', path: '/datasets/', icon: DataIcon, action: null },
-            { key: '5', label: 'Add New Dataset', path: '/datasets/add-dataset/', icon: PlusIcon, action: null },
-            { key: '6', label: 'Node Management', path: '/node-management/', icon: PlayIcon, action: null },
-        ]
-    }, [])
-
-    
-    const location = useLocation()
-
-    const [selectedKey, setSelectedKey] = React.useState(items.find(_item => location.pathname.startsWith(_item.path)).key)
-
-    React.useEffect(() => {
-        let item = items.find(_item => location.pathname === _item.path )
-        if(item){
-            setSelectedKey(item.key)
-        }
-    }, [setSelectedKey, location.pathname, items])
+const SideNavItem = ({ item, active, onNavigate }) => {
+    const href = useHref(item.path)
+    const navigate = useLinkClickHandler(item.path)
 
     return (
-        <div className="side-nav">
-            <div className="side-nav-inner">
-                <div className="nav-items">
-                    {
-                        items.map((item,key) => {
-                            return (
-                                <NavItem
-                                    key={item.key}
-                                    label={item.label}
-                                    active={selectedKey === item.key ? true : false}
-                                    path={item.path} icon={item.icon}
-                                    action={item.action}
-                                />
-                            )
-                        })
-                    }
-                </div>
-            </div>
-        </div>
+        <EuiListGroupItem
+            label={item.label}
+            iconType={item.icon}
+            href={href}
+            isActive={active}
+            color={active ? 'primary' : 'text'}
+            aria-current={active ? 'page' : undefined}
+            onClick={(event) => {
+                navigate(event)
+                if (event.defaultPrevented) {
+                    onNavigate()
+                }
+            }}
+        />
+    )
+}
+
+const SideNav = ({ onNavigate = () => { } }) => {
+    const { pathname } = useLocation()
+
+    const selectedKey = ITEMS.filter(
+        item => matchPath({ path: item.path, end: item.path === '/' }, pathname)
+    ).pop()?.key
+
+    return (
+        <EuiListGroup className="side-nav" maxWidth="none" gutterSize="none" size="m">
+            {ITEMS.map((item) => (
+                <SideNavItem
+                    key={item.key}
+                    item={item}
+                    active={selectedKey === item.key}
+                    onNavigate={onNavigate}
+                />
+            ))}
+        </EuiListGroup>
     );
 }
 
